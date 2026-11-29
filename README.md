@@ -75,11 +75,39 @@ For detailed instructions and references, please refer to the dedicated guides:
 
 ---
 
+## Development
+
+To set up a local development environment:
+
+1. Fork the repository on GitHub (optional, for contributing) and clone it locally:
+   ```bash
+   git clone https://github.com/Asifdotexe/yoink.git
+   cd yoink
+   ```
+   *(If you forked the repo, replace `Asifdotexe` with your GitHub username.)*
+
+2. Install dependencies and create the virtual environment using [uv](https://docs.astral.sh/uv/):
+   ```bash
+   uv sync
+   ```
+   To include test dependencies (`pytest`, `httpx`), run:
+   ```bash
+   uv sync --extra test
+   ```
+
+3. Run the CLI or tests inside the `uv` environment:
+   ```bash
+   uv run yoink --help
+   uv run pytest
+   ```
+
+---
+
 ## Running Tests
 
 Verify your local installation:
 ```bash
-pytest
+uv run pytest
 ```
 
 ---
