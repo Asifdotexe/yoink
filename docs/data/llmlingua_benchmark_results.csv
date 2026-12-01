@@ -1,0 +1,10 @@
+size_rank,model,legend_label,keep_ratio,load_time_s,latency_s,throughput_tok_s,docs_tokens_before,docs_tokens_after,tokens_saved,docs_reduction_pct,pack_tokens_before,pack_tokens_after,pack_reduction_pct,rss_mb,disk_cache_mb
+1,bert-base-int8,bert-base-int8 (Small),0.3,7.79,38.31,939.1,35980,10845,25135,69.86,129988,104853,19.34,635.7,680.3
+1,bert-base-int8,bert-base-int8 (Small),0.5,7.79,35.55,1012.1,35980,18690,17290,48.05,129988,112698,13.3,571.9,680.3
+1,bert-base-int8,bert-base-int8 (Small),0.7,7.79,36.42,988.0,35980,26690,9290,25.82,129988,120698,7.15,315.5,680.3
+2,bert-base,bert-base (Medium),0.3,2.64,51.52,698.3,35980,10732,25248,70.17,129988,104740,19.42,1000.1,680.3
+2,bert-base,bert-base (Medium),0.5,2.64,51.92,693.0,35980,18670,17310,48.11,129988,112678,13.32,537.3,680.3
+2,bert-base,bert-base (Medium),0.7,2.64,51.98,692.2,35980,26669,9311,25.88,129988,120677,7.16,500.6,680.3
+3,xlm-roberta-large,xlm-roberta-large (Large),0.3,8.39,196.55,183.1,35980,10161,25819,71.76,129988,104169,19.86,1337.2,2148.5
+3,xlm-roberta-large,xlm-roberta-large (Large),0.5,8.39,684.24,52.6,35980,17579,18401,51.14,129988,111587,14.16,1269.1,2148.5
+3,xlm-roberta-large,xlm-roberta-large (Large),0.7,8.39,229.24,157.0,35980,24894,11086,30.81,129988,118902,8.53,1261.0,2148.5
