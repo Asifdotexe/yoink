@@ -15,7 +15,7 @@ MAX_COMPRESS_RATE = 1.0
 # LLMLingua-2 drops and re-spaces tokens statistically, which corrupts code syntax.
 # Isolate Markdown fenced code blocks (``` or ~~~) so only surrounding prose is compressed.
 _FENCED_CODE_RE = re.compile(
-    r"(?ms)(^[ ]{0,3}(?P<fence>(?P<ch>`|~)(?P=ch){2,})[^\n]*\n.*?(?:^[ ]{0,3}(?P=fence)(?P=ch)*[ \t]*$|\Z))"
+    r"(?ms)(^(?P<bq>(?:[ ]{0,3}>)*)[ ]{0,3}(?P<fence>(?P<ch>`|~)(?P=ch){2,})[^\n]*\n.*?(?:^(?P=bq)[ ]{0,3}(?P=fence)(?P=ch)*[ \t]*$|\Z))"
 )
 
 

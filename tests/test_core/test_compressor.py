@@ -86,6 +86,22 @@ def test_markdown_fenced_code_closing_rules():
     assert out.count("[COMPRESSED@0.5]") == 2
 
 
+def test_markdown_preserves_fenced_code_in_blockquotes():
+    stub = _StubCompressor()
+    md = (
+        "> Quoted prose before.\n"
+        "> ```python\n"
+        "> def quoted_fn():\n"
+        ">     return 42\n"
+        "> ```\n"
+        "> Quoted prose after.\n"
+    )
+    out = compress_markdown_preserving_code_blocks(md, stub, compress_rate=0.5)
+
+    assert "> def quoted_fn():\n>     return 42" in out
+    assert out.count("[COMPRESSED@0.5]") == 2
+
+
 def test_compress_document_skips_code_and_rate_one():
     stub = _StubCompressor()
     assert compress_document("def x(): pass", "app.py", stub, 0.5) == "def x(): pass"
