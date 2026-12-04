@@ -116,7 +116,7 @@ def main():
     parser.add_argument(
         "--compress-rate",
         type=float,
-        default=0.5,
+        default=None,
         help="Target fraction of tokens to retain during --compress (0.1 to 1.0, default: 0.5; lower = more aggressive compression)",
     )
 
