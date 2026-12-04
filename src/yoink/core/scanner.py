@@ -78,7 +78,7 @@ def load_gitignore_spec(root_dir: Path) -> pathspec.PathSpec:
 
 
 def scan_directory(
-    root_dir: Path, config_exclude: list[str] = None, include_exts: list[str] = None
+    root_dir: Path, config_exclude: list[str] | None = None, include_exts: list[str] | None = None
 ) -> list[Path]:
     """
     Recursively scan a directory for valid files.
@@ -137,7 +137,7 @@ def scan_directory(
 
 
 def get_files_to_process(
-    target_path: Path, config_exclude: list[str] = None, include_exts: list[str] = None
+    target_path: Path, config_exclude: list[str] | None = None, include_exts: list[str] | None = None
 ) -> list[Path]:
     """
     Resolve a user target path into a list of file paths to pack.

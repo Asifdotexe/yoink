@@ -31,6 +31,9 @@ test = [
     "pytest>=7.0.0",
     "httpx>=0.24.0",
 ]
+compress = [
+    "llmlingua>=0.2.2",
+]
 
 [project.scripts]
 yoink = "yoink.cli.main:main"

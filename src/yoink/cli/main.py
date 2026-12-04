@@ -3,6 +3,7 @@ import json
 import sys
 from pathlib import Path
 
+from yoink.core.compressor import validate_compress_rate
 from yoink.core.packer import pack_codebase
 from yoink.core.scanner import get_files_to_process
 from yoink.core.tokenizer import count_tokens
@@ -25,7 +26,7 @@ def load_config(config_path: Path | None) -> dict:
     try:
         with open(config_path, "r", encoding="utf-8") as f:
             return json.load(f)
-    except Exception as e:
+    except (OSError, json.JSONDecodeError) as e:
         print(
             f"Warning: Failed to load config from {config_path}: {e}", file=sys.stderr
         )
@@ -107,6 +108,17 @@ def main():
         dest="no_visualize",
         help="Disable dependency tree and graph visualization",
     )
+    parser.add_argument(
+        "--compress",
+        action="store_true",
+        help="Enable opt-in LLMLingua-2 INT8 compression for prose/docs files (.md, .mdx, .txt, .rst, .adoc). Requires yoinky[compress].",
+    )
+    parser.add_argument(
+        "--compress-rate",
+        type=float,
+        default=None,
+        help="Target fraction of tokens to retain during --compress (0.1 to 1.0, default: 0.5; lower = more aggressive compression)",
+    )
 
     args = parser.parse_args()
 
@@ -150,6 +162,8 @@ def main():
         censor_domains = None
         pseudonym_masking = True
         visualize = False
+        compress_enabled = False
+        compress_rate = 0.5
     else:
         strip_comments = config.get("strip_comments", True)
         strip_whitespace = config.get("strip_whitespace", True)
@@ -165,6 +179,18 @@ def main():
         censor_words = config.get("censor_words", None)
         censor_domains = config.get("censor_domains", None)
         pseudonym_masking = config.get("pseudonym_masking", True)
+        compress_enabled = bool(args.compress or config.get("compress", False))
+        compress_rate = (
+            args.compress_rate
+            if args.compress_rate is not None
+            else float(config.get("compress_rate", 0.5))
+        )
+        if compress_enabled:
+            try:
+                validate_compress_rate(compress_rate)
+            except ValueError as e:
+                print(f"Error: {e}", file=sys.stderr)
+                sys.exit(1)
 
     exclude_patterns = config.get("exclude_patterns") or []
     if args.exclude_tests:
@@ -183,20 +209,26 @@ def main():
     max_file_size_kb = args.max_size or config.get("max_file_size_kb", 100)
 
     # Pack codebase
-    packed_md = pack_codebase(
-        root_dir=target_path if target_path.is_dir() else target_path.parent,
-        files=files,
-        strip_comments=strip_comments,
-        strip_whitespace=strip_whitespace,
-        mask_sensitive=mask_secrets_enabled,
-        custom_secrets=secret_patterns,
-        compliance_patterns=compliance_patterns,
-        censor_words=censor_words,
-        censor_domains=censor_domains,
-        pseudonym_masking=pseudonym_masking,
-        visualize=visualize,
-        max_file_size_kb=max_file_size_kb,
-    )
+    try:
+        packed_md = pack_codebase(
+            root_dir=target_path if target_path.is_dir() else target_path.parent,
+            files=files,
+            strip_comments=strip_comments,
+            strip_whitespace=strip_whitespace,
+            mask_sensitive=mask_secrets_enabled,
+            custom_secrets=secret_patterns,
+            compliance_patterns=compliance_patterns,
+            censor_words=censor_words,
+            censor_domains=censor_domains,
+            pseudonym_masking=pseudonym_masking,
+            visualize=visualize,
+            max_file_size_kb=max_file_size_kb,
+            compress=compress_enabled,
+            compress_rate=compress_rate,
+        )
+    except ImportError as e:
+        print(f"Error: {e}", file=sys.stderr)
+        sys.exit(1)
 
     # Determine final output destination.
     output_path = args.output or config.get("output_file") or "yoink_output.md"
@@ -214,7 +246,7 @@ def main():
                 f"Successfully yoinked codebase into: {out_file} (Est. Tokens: {token_count:,})",
                 file=sys.stderr,
             )
-        except Exception as e:
+        except OSError as e:
             print(f"Error writing output file: {e}", file=sys.stderr)
             sys.exit(1)
 

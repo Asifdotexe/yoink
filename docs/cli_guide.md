@@ -9,6 +9,11 @@ Install from PyPI:
 pip install yoinky
 ```
 
+To enable optional neural prose compression (`--compress`), install the `compress` extra:
+```bash
+pip install "yoinky[compress]"
+```
+
 Or install locally in editable mode:
 ```bash
 pip install -e .
@@ -46,7 +51,9 @@ yoink /path/to/project -o -
 | `--exclude-tests` | | Exclude test files and directories from the packing output. |
 | `--max-size` | | Maximum file size in KB to pack (default: 100). |
 | `--no-visualize`, `--no-visualise` | | Disable dependency tree and graph visualization. |
-| `--raw` | | Disables all processing (comment, whitespace, secret, compliance, dependency trees) and packs files exactly as they are. |
+| `--compress` | | Enable opt-in LLMLingua-2 INT8 compression for prose/documentation files (`.md`, `.mdx`, `.txt`, `.rst`, `.adoc`). Requires `yoinky[compress]`. |
+| `--compress-rate` | | Target fraction of tokens to retain during `--compress` (`0.1` to `1.0`, default `0.5`; lower = more aggressive compression). |
+| `--raw` | | Disables all processing (comment, whitespace, secret, compliance, compression, dependency trees) and packs files exactly as they are. |
 
 ## Examples
 
@@ -73,6 +80,22 @@ Packs the project but ignores files matching test directories or patterns:
 ```bash
 yoink . --exclude-tests
 ```
+
+### Prose Compression (`--compress`)
+Compresses documentation and prose files (`.md`, `.mdx`, `.txt`, `.rst`, `.adoc`) using a local CPU-quantized `bert-base-int8` LLMLingua-2 model. Source code files (`.py`, `.js`, `.ts`, etc.) and fenced code blocks inside Markdown files (` ```...``` `) are **never** compressed so syntax remains intact.
+
+```bash
+# Compress prose files keeping ~50% of tokens (default)
+yoink . --compress
+
+# More aggressive prose compression (keep ~30% of tokens, ~70% removed)
+yoink . --compress --compress-rate 0.3
+
+# Lighter prose compression (keep ~70% of tokens, ~30% removed)
+yoink . --compress --compress-rate 0.7
+```
+
+**Understanding `--compress-rate`:** It sets the **target fraction of tokens to retain** (`0.1` to `1.0`). Lower values remove more tokens; `1.0` retains 100% of tokens.
 
 ### Censor Subcommands
 
