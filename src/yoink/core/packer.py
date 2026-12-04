@@ -1,6 +1,13 @@
 from datetime import datetime
 from pathlib import Path
 
+from yoink.core.compressor import (
+    TextCompressor,
+    compress_document,
+    get_compressor,
+    is_compressible_file,
+    validate_compress_rate,
+)
 from yoink.core.shield import mask_secrets, strip_compliance
 from yoink.core.shredder import shred_code
 from yoink.core.tokenizer import count_tokens
@@ -17,13 +24,16 @@ def pack_codebase(
     strip_comments: bool = True,
     strip_whitespace: bool = True,
     mask_sensitive: bool = True,
-    custom_secrets: dict[str, str] = None,
-    compliance_patterns: dict[str, str] = None,
-    censor_words: list[str] = None,
-    censor_domains: list[str] = None,
     pseudonym_masking: bool = True,
     visualize: bool = True,
     max_file_size_kb: int = 100,
+    compress: bool = False,
+    compress_rate: float = 0.5,
+    custom_secrets: dict[str, str] | None = None,
+    compliance_patterns: dict[str, str] | None = None,
+    censor_words: list[str] | None = None,
+    censor_domains: list[str] | None = None,
+    compressor: TextCompressor | None = None,
 ) -> str:
     """
     Pack selected project files into a single structured Markdown document.
@@ -43,8 +53,11 @@ def pack_codebase(
     :return: The packed codebase as a formatted Markdown string.
     """
     root_path = Path(root_dir).resolve()
+    active_compressor: TextCompressor | None = None
+    if compress:
+        validate_compress_rate(compress_rate)
+        active_compressor = compressor if compressor is not None else get_compressor()
 
-    # 1. Document Header
     # We utilize short labels (# YP, Gen, Dir, Files, Tokens) instead of verbose
     # strings to minimize token consumption of the pack header layout.
     lines = [
@@ -69,7 +82,6 @@ def pack_codebase(
         lines.append(f"- `{rel}`")
     lines.append("")
 
-    # 2. Dependency Visualization
     # When enabled, appends a text-based dependency tree (DT) and a Mermaid flowchart (VG)
     # to provide the LLM with immediate architectural structure.
     if visualize:
@@ -88,7 +100,6 @@ def pack_codebase(
             lines.append(mermaid_text)
             lines.append("")
 
-    # 3. File Contents
     # Appends each file's processed source code within clear start/end tag bounds.
     for f in files:
         try:
@@ -108,7 +119,7 @@ def pack_codebase(
                 lines.append(f"#EF:{rel}")
                 lines.append("")
                 continue
-        except Exception:
+        except OSError:
             pass
 
         suffix = f.suffix.lower()
@@ -141,12 +152,14 @@ def pack_codebase(
                 )
             if compliance_patterns:
                 content = strip_compliance(content, compliance_patterns)
+            if active_compressor is not None and is_compressible_file(f):
+                content = compress_document(content, f, active_compressor, compress_rate)
 
             lines.append(f"```{lang}")
             lines.append(content)
             lines.append("```")
-        except Exception as e:
-            lines.append(f"*Error reading file: {str(e)}*")
+        except OSError as e:
+            lines.append(f"*Error reading file: {e!s}*")
 
         lines.append(f"#EF:{rel}")
         lines.append("")
