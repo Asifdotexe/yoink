@@ -66,6 +66,26 @@ def test_markdown_preserves_fenced_code_blocks():
     assert out.count("[COMPRESSED@0.5]") == 2
 
 
+def test_markdown_fenced_code_closing_rules():
+    stub = _StubCompressor()
+    md = (
+        "Intro prose.\n\n"
+        "````markdown\n"
+        "```python\n"
+        "print('shorter fence inside')\n"
+        "```\n"
+        "````foo\n"
+        "still inside because of trailing text\n"
+        "`````   \t\n\n"
+        "Outro prose.\n"
+    )
+    out = compress_markdown_preserving_code_blocks(md, stub, compress_rate=0.5)
+
+    assert "print('shorter fence inside')" in out
+    assert "still inside because of trailing text" in out
+    assert out.count("[COMPRESSED@0.5]") == 2
+
+
 def test_compress_document_skips_code_and_rate_one():
     stub = _StubCompressor()
     assert compress_document("def x(): pass", "app.py", stub, 0.5) == "def x(): pass"
@@ -137,3 +157,28 @@ def test_cli_raw_disables_compress_and_invalid_rate_exits(tmp_path: Path, monkey
     with pytest.raises(SystemExit) as exc_info:
         cli_main()
     assert exc_info.value.code == 1
+
+
+def test_cli_compress_rate_uses_config_and_allows_override(tmp_path: Path, monkeypatch):
+    import json
+
+    md_file = tmp_path / "README.md"
+    md_file.write_text("Docs prose.", encoding="utf-8")
+    cfg_file = tmp_path / ".yoinkconfig.json"
+    cfg_file.write_text(json.dumps({"compress": True, "compress_rate": 0.3}), encoding="utf-8")
+    out_file = tmp_path / "out.md"
+
+    stub = _StubCompressor()
+    monkeypatch.setattr("yoink.core.packer.get_compressor", lambda: stub)
+
+    # Omitted --compress-rate falls back to config (0.3)
+    monkeypatch.setattr(sys, "argv", ["yoink", str(tmp_path), "-o", str(out_file)])
+    cli_main()
+    assert stub.calls[-1][1] == 0.3
+
+    # Explicit --compress-rate overrides config (0.7)
+    monkeypatch.setattr(
+        sys, "argv", ["yoink", str(tmp_path), "--compress-rate", "0.7", "-o", str(out_file)]
+    )
+    cli_main()
+    assert stub.calls[-1][1] == 0.7
