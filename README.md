@@ -18,15 +18,21 @@ Yoink is a command-line tool and FastAPI backend designed to bundle, sanitize, a
 * **Token Shredder:** Safely strips comments, docstrings, and excess whitespace to reduce prompt size.
 * **Secret Shield:** Programmatically redacts credentials, private keys, emails, and IP addresses.
 * **Compliance Stripper & Masking:** Redacts proprietary terms and internal domains using deterministic, token-efficient phonetic codenames (e.g. `Delta7`) to keep code syntax compilable. Features an interactive terminal UI (TUI) to configure and live-test rules in a sandbox.
+* **Prose Compression (Opt-In):** Compresses documentation and prose files (`.md`, `.mdx`, `.txt`, `.rst`, `.adoc`) via a local CPU `bert-base-int8` LLMLingua-2 model while keeping source code and Markdown fenced code blocks 100% untouched.
 * **Dependency Trees:** Automatically generates AST-based ASCII dependency trees and Mermaid flowcharts.
 
 ---
 
 ## Installation
 
-Install from PyPI:
+Install from PyPI (lightweight core):
 ```bash
 pip install yoinky
+```
+
+To enable optional neural prose compression (`--compress`):
+```bash
+pip install "yoinky[compress]"
 ```
 
 Or install locally in editable mode:
@@ -44,6 +50,11 @@ pip install -e .
 Pack the current directory:
 ```bash
 yoink
+```
+
+Optionally compress documentation/prose files (`--compress-rate` is the target fraction of tokens to retain, e.g., `0.5` keeps ~50%):
+```bash
+yoink --compress --compress-rate 0.5
 ```
 
 ### 2. Configure Censor Lists (CLI / TUI)
