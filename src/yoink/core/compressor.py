@@ -103,13 +103,18 @@ class LLMLinguaInt8Compressor:
         :param compress_rate: Target fraction of tokens to retain (0.1 to 1.0).
         :return: Compressed prose text.
         """
-        result = self._compressor.compress_prompt(
-            text,
-            rate=compress_rate,
-            force_tokens=["\n"],
-            chunk_end_tokens=[".", "\n"],
-        )
-        return result["compressed_prompt"]
+        try:
+            result = self._compressor.compress_prompt(
+                text,
+                rate=compress_rate,
+                force_tokens=["\n"],
+                chunk_end_tokens=[".", "\n"],
+            )
+            return result["compressed_prompt"]
+        except ValueError:
+            # LLMLingua's internal tiktoken call raises ValueError on literal special tokens
+            # like <|endoftext|>; fall back to the already-sanitized text so packing continues.
+            return text
 
 
 @lru_cache(maxsize=4)

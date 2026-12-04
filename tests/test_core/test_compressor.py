@@ -198,3 +198,35 @@ def test_cli_compress_rate_uses_config_and_allows_override(tmp_path: Path, monke
     )
     cli_main()
     assert stub.calls[-1][1] == 0.7
+
+
+def test_llmlingua_special_token_value_error_retains_sanitized_text(tmp_path: Path):
+    from yoink.core.compressor import LLMLinguaInt8Compressor
+
+    class _SpecialTokenPromptCompressor:
+        def compress_prompt(self, text: str, **_kwargs):
+            if "<|endoftext|>" in text:
+                raise ValueError("Encountered text corresponding to disallowed special token '<|endoftext|>'.")
+            return {"compressed_prompt": text}
+
+    instance = object.__new__(LLMLinguaInt8Compressor)
+    instance.model_name = "stub"
+    instance._compressor = _SpecialTokenPromptCompressor()
+
+    md_file = tmp_path / "README.md"
+    md_file.write_text(
+        'Use api_key = "1234567890abcdef1234" and literal <|endoftext|> in prose.\n',
+        encoding="utf-8",
+    )
+
+    packed = pack_codebase(
+        root_dir=tmp_path,
+        files=[md_file],
+        visualize=False,
+        compress=True,
+        compress_rate=0.5,
+        compressor=instance,
+    )
+
+    assert "<|endoftext|>" in packed
+    assert "1234567890abcdef1234" not in packed
