@@ -173,7 +173,7 @@ def pack_codebase(
     # some legitimate large codefiles that might be important for the context.
     if skipped_files:
         lines[header_insert_idx:header_insert_idx] = [
-            f"> **Note (Skipped Files):** {len(skipped_files)} file(s) exceeded the {max_file_size_kb} KB limit and were skipped ({', '.join(skipped_files)}). Clearly inform the user which files were skipped, and ask if any are relevant—if so, suggest re-running `yoink` with a higher `--max-size <KB>` (or `--max-size 0` for no limit).",
+            f"[Skipped >{max_file_size_kb} KB: {', '.join(skipped_files)} - Be upfront with the user about these skipped files; if needed, suggest re-running with a higher --max-size.]",
             "",
         ]
 
