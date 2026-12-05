@@ -1,4 +1,3 @@
-import sys
 from unittest.mock import patch
 
 import pytest
@@ -162,3 +161,16 @@ def test_cli_censor_show_call():
         except SystemExit as e:
             assert e.code == 0
         mock_show.assert_called_once()
+
+
+@pytest.mark.parametrize("flag", ["-V", "--version"])
+def test_cli_version(capsys, flag):
+    from yoink import __version__
+
+    with patch("sys.argv", ["yoink", flag]):
+        with pytest.raises(SystemExit) as exc_info:
+            main()
+        assert exc_info.value.code == 0
+
+    captured = capsys.readouterr()
+    assert __version__ in captured.out

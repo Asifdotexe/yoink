@@ -3,6 +3,7 @@ import json
 import sys
 from pathlib import Path
 
+from yoink import __version__
 from yoink.core.compressor import validate_compress_rate
 from yoink.core.packer import pack_codebase
 from yoink.core.scanner import get_files_to_process
@@ -69,6 +70,13 @@ def main():
 
     parser = argparse.ArgumentParser(
         description="Yoink: Pack your codebase into a single markdown file for LLM context."
+    )
+    parser.add_argument(
+        "-V",
+        "--version",
+        action="version",
+        version=f"%(prog)s {__version__}",
+        help="What version of yoink am I using?"
     )
     parser.add_argument(
         "path",
