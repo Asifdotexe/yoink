@@ -1,10 +1,10 @@
-# Yoink API Guide
+# Yoink API guide
 
-The `yoink-api` service provides HTTP endpoints to sanitize code fragments or pack entire codebases remotely.
+The `yoink-api` service provides HTTP endpoints to sanitize code snippets or pack entire codebases remotely.
 
-## Running the API Server
+## Running the API server
 
-Start the API server using uvicorn:
+Start the server with uvicorn:
 
 ```bash
 # Starts the server on http://localhost:8000
@@ -12,18 +12,19 @@ python -m uvicorn yoink.api.main:app --reload
 ```
 
 Interactive OpenAPI docs are available at:
-*   Swagger UI: `http://localhost:8000/docs`
-*   ReDoc: `http://localhost:8000/redoc`
+- Swagger UI: `http://localhost:8000/docs`
+- ReDoc: `http://localhost:8000/redoc`
 
 ---
 
 ## Endpoints
 
-### 1. Sanitize Content
-*   **Endpoint:** `POST /api/v1/sanitize`
-*   **Description:** Clean comments, excess whitespace, mask secrets, and strip compliance patterns from a single code snippet payload.
+### 1. Sanitize content
+`POST /api/v1/sanitize`
 
-**Request Body:**
+Strips comments and excess whitespace, masks secrets, and applies compliance patterns to a single code snippet.
+
+**Request body:**
 ```json
 {
   "content": "def run():\n    # This is a secret key\n    api_key = \"AKIA1234567890ABCDEF\"\n    # Connect to local database\n    db_url = \"http://db.internal.net\"\n    return True",
@@ -47,11 +48,12 @@ Interactive OpenAPI docs are available at:
 
 ---
 
-### 2. Pack Files
-*   **Endpoint:** `POST /api/v1/pack`
-*   **Description:** Accepts multiple file paths and contents directly to assemble them into a packed markdown document.
+### 2. Pack files
+`POST /api/v1/pack`
 
-**Request Body:**
+Takes multiple file paths and contents and assembles them into a packed Markdown document.
+
+**Request body:**
 ```json
 {
   "files": [
@@ -86,33 +88,33 @@ Interactive OpenAPI docs are available at:
 ---
 
 ### 3. Pack ZIP
-*   **Endpoint:** `POST /api/v1/pack-zip`
-*   **Description:** Uploads a ZIP archive of a project and receives the packed markdown. If a `.yoinkconfig.json` is present in the ZIP root, it will be automatically read and applied for scanner excludes, secret masking, and compliance stripping patterns.
-*   **Content-Type:** `multipart/form-data`
+`POST /api/v1/pack-zip` (`multipart/form-data`)
+
+Accepts a ZIP archive of a project and returns packed Markdown. If `.yoinkconfig.json` is in the ZIP root, the server reads it automatically and applies your scanner excludes, secret masking, and compliance patterns.
 
 **Parameters:**
-*   `zip_file`: File (Binary ZIP)
-*   `strip_comments`: bool (default: true)
-*   `strip_whitespace`: bool (default: true)
-*   `mask_secrets`: bool (default: true)
-*   `visualize`: bool (default: true)
+- `zip_file`: File (binary ZIP)
+- `strip_comments`: bool (default: `true`)
+- `strip_whitespace`: bool (default: `true`)
+- `mask_secrets`: bool (default: `true`)
+- `visualize`: bool (default: `true`)
 
 ---
 
 ## Deployment to Render
 
-The repository includes a [render.yaml](file:///D:/yoink/render.yaml) Blueprint file for automated deployment.
+The repository includes a [render.yaml](../render.yaml) Blueprint file for automated deployment.
 
-### Manual Setup Configuration
+### Manual setup
 If deploying manually through the Render Dashboard:
-1.  Create a new **Web Service** and connect your repository.
-2.  Set the **Environment / Runtime** to `Python`.
-3.  Set the **Build Command** to:
-    ```bash
-    pip install --upgrade pip && pip install .
-    ```
-4.  Set the **Start Command** to:
-    ```bash
-    uvicorn yoink.api.main:app --host 0.0.0.0 --port $PORT
-    ```
-5.  (Optional) Add `PYTHON_VERSION` environment variable with value `3.10.12`.
+1. Create a new **Web Service** and connect your repository.
+2. Set the **Environment / Runtime** to `Python`.
+3. Set the **Build Command** to:
+   ```bash
+   pip install --upgrade pip && pip install .
+   ```
+4. Set the **Start Command** to:
+   ```bash
+   uvicorn yoink.api.main:app --host 0.0.0.0 --port $PORT
+   ```
+5. (Optional) Add `PYTHON_VERSION` with value `3.10.12`.

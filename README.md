@@ -9,28 +9,28 @@
   <a href="https://github.com/Asifdotexe/yoink/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-AGPL_v3-blue.svg" alt="License: AGPL v3" /></a>
 </p>
 
-Yoink is a command-line tool and FastAPI backend designed to bundle, sanitize, and visualize codebases for Large Language Model (LLM) contexts. It converts raw project directories into structured Markdown documents, optimizing token consumption and preventing compliance and security leaks.
+Yoink is a CLI tool that packs a codebase into a single Markdown file for LLM context, with comment stripping, secret masking, and dependency graphs.
 
 ---
 
 ## Features
 
-* **Token Shredder:** Safely strips comments, docstrings, and excess whitespace to reduce prompt size.
-* **Secret Shield:** Programmatically redacts credentials, private keys, emails, and IP addresses.
-* **Compliance Stripper & Masking:** Redacts proprietary terms and internal domains using deterministic, token-efficient phonetic codenames (e.g. `Delta7`) to keep code syntax compilable. Features an interactive terminal UI (TUI) to configure and live-test rules in a sandbox.
-* **Prose Compression (Opt-In):** Compresses documentation and prose files (`.md`, `.mdx`, `.txt`, `.rst`, `.adoc`) via a local CPU `bert-base-int8` LLMLingua-2 model while keeping source code and Markdown fenced code blocks 100% untouched.
-* **Dependency Trees:** Automatically generates AST-based ASCII dependency trees and Mermaid flowcharts.
+- Strips comments, docstrings, and extra whitespace to cut token count.
+- Redacts credentials, private keys, emails, and IP addresses.
+- Replaces proprietary terms and internal domains with deterministic codenames (like `Delta7`) so code stays valid, with a terminal UI (`yoink censor tui`) to test rules.
+- Optionally compresses prose and docs (`.md`, `.mdx`, `.txt`, `.rst`, `.adoc`) with a local CPU `bert-base-int8` LLMLingua-2 model, leaving source code and fenced code blocks untouched.
+- Builds AST-based ASCII dependency trees and Mermaid flowcharts.
 
 ---
 
 ## Installation
 
-Install from PyPI (lightweight core):
+Install from PyPI:
 ```bash
 pip install yoinky
 ```
 
-To enable optional neural prose compression (`--compress`):
+To enable optional neural prose compression (`--compress`), install the `compress` extra:
 ```bash
 pip install "yoinky[compress]"
 ```
@@ -44,82 +44,64 @@ pip install -e .
 
 ---
 
-## Quick Start
+## Quick start
 
-### 1. Pack a Codebase
+### 1. Pack a codebase
 Pack the current directory:
 ```bash
 yoink
 ```
 
-Optionally compress documentation/prose files (`--compress-rate` is the target fraction of tokens to retain, e.g., `0.5` keeps ~50%):
+Compress documentation and prose files (keep ~50% of tokens):
 ```bash
-yoink --compress --compress-rate 0.5
+yoink --compress-rate 0.5
 ```
 
-### 2. Configure Censor Lists (CLI / TUI)
-Manage word and domain censorship with deterministic pseudonym generation (e.g., `Delta7`) and configuration persistence via `.yoinkconfig.json`:
+### 2. Configure censor lists (CLI / TUI)
+Manage word and domain masking rules in `.yoinkconfig.json` with deterministic codenames (like `Theseus -> Delta7`):
 
-* **Initialize rules (like `poetry init`):**
-  ```bash
-  yoink censor init
-  ```
-* **Inspect active codename mappings (e.g., `Theseus -> Delta7`):**
-  ```bash
-  yoink censor show
-  ```
-* **Launch interactive dashboard & sandbox:**
-  ```bash
-  yoink censor tui
-  ```
+```bash
+# Initialize rules interactively (similar to poetry init)
+yoink censor init
 
+# Inspect active codename mappings
+yoink censor show
+
+# Launch the interactive TUI and test rules in a sandbox
+yoink censor tui
+```
 
 ---
 
 ## Documentation
 
-For detailed instructions and references, please refer to the dedicated guides:
-
-* **[CLI Usage Guide](docs/cli_guide.md):** Complete reference of CLI commands, flags (`--raw`, `--max-size`, `--no-tree`, `--version`, `censor`, etc.), and usage examples.
-* **[REST API Guide](docs/api_guide.md):** Detailed guide to API endpoints, schema structures, and Render blueprint web service deployment.
-* **[Token Reduction Learnings](docs/token_reduction_learnings.md):** Technical reference on how BPE tokenizers handle whitespace, license header stripping, and performance tuning.
+- [CLI usage guide](docs/cli_guide.md): commands, flags (`--raw`, `--max-size`, `--no-tree`, `--version`, `censor`), and examples.
+- [Token reduction learnings](docs/token_reduction_learnings.md): notes on BPE tokenization, license header stripping, and performance.
 
 ---
 
 ## Development
 
-To set up a local development environment:
-
-1. Fork the repository on GitHub (optional, for contributing) and clone it locally:
+1. Clone the repository (or your fork):
    ```bash
    git clone https://github.com/Asifdotexe/yoink.git
    cd yoink
    ```
-   *(If you forked the repo, replace `Asifdotexe` with your GitHub username.)*
 
-2. Install dependencies and create the virtual environment using [uv](https://docs.astral.sh/uv/):
+2. Install dependencies with [uv](https://docs.astral.sh/uv/):
    ```bash
    uv sync
    ```
-   To include test dependencies (`pytest`, `httpx`), run:
+   Include test dependencies (`pytest`, `httpx`):
    ```bash
    uv sync --extra test
    ```
 
-3. Run the CLI or tests inside the `uv` environment:
+3. Run the CLI or tests:
    ```bash
    uv run yoink --help
    uv run pytest
    ```
-
----
-
-## Running Tests
-
-Verify your local installation:
-```bash
-uv run pytest
-```
 
 ---
 
