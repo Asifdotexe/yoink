@@ -1,4 +1,3 @@
-import sys
 from unittest.mock import patch
 
 import pytest
@@ -48,16 +47,18 @@ def test_cli_max_size(tmp_path):
     content = output_file.read_text()
     assert "File skipped: size" in content
     assert "exceeds limit" in content
+    assert "[Skipped >" in content
+    assert "`large.py`" in content
+    assert "--max-size" in content
+    assert content.index("[Skipped >") < content.index("## FL")
 
 
-# ponytail: use parameterization to avoid duplicate test blocks
-@pytest.mark.parametrize("flag", ["--no-visualize", "--no-visualise"])
-def test_cli_no_visualize(tmp_path, flag):
+def test_cli_no_tree(tmp_path):
     test_file = tmp_path / "simple.py"
     test_file.write_text("print('hello')")
-    output_file = tmp_path / f"output_no_vis_{flag.replace('-', '')}.md"
+    output_file = tmp_path / "output_notree.md"
 
-    with patch("sys.argv", ["yoink", str(test_file), "-o", str(output_file), flag]):
+    with patch("sys.argv", ["yoink", str(test_file), "-o", str(output_file), "--no-tree"]):
         main()
 
     assert output_file.exists()
@@ -162,3 +163,90 @@ def test_cli_censor_show_call():
         except SystemExit as e:
             assert e.code == 0
         mock_show.assert_called_once()
+
+
+@pytest.mark.parametrize("flag", ["-V", "--version"])
+def test_cli_version(capsys, flag):
+    from yoink import __version__
+
+    with patch("sys.argv", ["yoink", flag]):
+        with pytest.raises(SystemExit) as exc_info:
+            main()
+        assert exc_info.value.code == 0
+
+    captured = capsys.readouterr()
+    assert __version__ in captured.out
+
+
+@pytest.mark.parametrize("flag", ["-h", "--help"])
+def test_cli_censor_help(capsys, flag):
+    with patch("sys.argv", ["yoink", "censor", flag]):
+        with pytest.raises(SystemExit) as exc_info:
+            main()
+        assert exc_info.value.code == 0
+
+    out = capsys.readouterr().out
+    assert "init" in out
+    assert "show" in out
+    assert "tui" in out
+
+
+def test_cli_max_size_zero_unlimited(tmp_path):
+    test_file = tmp_path / "big.py"
+    test_file.write_text("x = 1\n" * 20000)  # ~120 KB (> 100 KB default)
+    output_file = tmp_path / "output.md"
+
+    with patch(
+        "sys.argv", ["yoink", str(test_file), "-o", str(output_file), "--max-size", "0"]
+    ):
+        main()
+
+    content = output_file.read_text()
+    assert "File skipped" not in content
+    assert "[Skipped >" not in content
+    assert "x = 1" in content
+
+
+def test_cli_compress_rate_implies_compress(tmp_path):
+    test_file = tmp_path / "notes.md"
+    test_file.write_text("# Hello\n\nSome prose.\n")
+    output_file = tmp_path / "output.md"
+
+    with (
+        patch(
+            "sys.argv",
+            ["yoink", str(test_file), "-o", str(output_file), "--compress-rate", "0.3"],
+        ),
+        patch("yoink.cli.main.pack_codebase", return_value="# YP\n") as mock_pack,
+    ):
+        main()
+
+    mock_pack.assert_called_once()
+    assert mock_pack.call_args.kwargs["compress"] is True
+    assert mock_pack.call_args.kwargs["compress_rate"] == 0.3
+
+
+def test_cli_negative_max_size_rejected(tmp_path, capsys):
+    test_file = tmp_path / "a.py"
+    test_file.write_text("x = 1\n")
+
+    with patch("sys.argv", ["yoink", str(test_file), "--max-size", "-1"]):
+        with pytest.raises(SystemExit) as exc_info:
+            main()
+        assert exc_info.value.code == 1
+
+    assert "non-negative" in capsys.readouterr().err
+
+
+def test_cli_negative_config_max_size_rejected(tmp_path, capsys):
+    test_file = tmp_path / "a.py"
+    test_file.write_text("x = 1\n")
+    cfg = tmp_path / ".yoinkconfig.json"
+    cfg.write_text('{"max_file_size_kb": -5}')
+
+    with patch("sys.argv", ["yoink", str(test_file), "-c", str(cfg)]):
+        with pytest.raises(SystemExit) as exc_info:
+            main()
+        assert exc_info.value.code == 1
+
+    assert "non-negative" in capsys.readouterr().err

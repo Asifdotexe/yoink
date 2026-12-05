@@ -52,6 +52,9 @@ def pack_codebase(
     :param max_file_size_kb: Size limit in KB; larger files are skipped.
     :return: The packed codebase as a formatted Markdown string.
     """
+    if max_file_size_kb < 0:
+        raise ValueError("max_file_size_kb must be non-negative (0 for unlimited).")
+
     root_path = Path(root_dir).resolve()
     active_compressor: TextCompressor | None = None
     if compress:
@@ -70,6 +73,8 @@ def pack_codebase(
         "[Legend: YP=Yoink Pack, FL=File List, DT=Dependency Tree, VG=Visual Graph, SF=Start File, EF=End File]",
         "",
     ]
+    header_insert_idx = len(lines)
+    skipped_files: list[str] = []
 
     # File List (FL) is always appended to serve as a reliable, predictable master
     # index of all scanned files (including non-code files like README or configs).
@@ -111,7 +116,9 @@ def pack_codebase(
         # binaries, or lockfiles that consume massive token budgets.
         try:
             file_size_kb = f.stat().st_size / 1024
-            if file_size_kb > max_file_size_kb:
+            if max_file_size_kb > 0 and file_size_kb > max_file_size_kb:
+                # logging the file size for the skipped files
+                skipped_files.append(f"`{rel}` ({file_size_kb:.1f} KB)")
                 lines.append(f"#SF:{rel}")
                 lines.append(
                     f"*File skipped: size ({file_size_kb:.1f} KB) exceeds limit ({max_file_size_kb} KB)*"
@@ -163,6 +170,15 @@ def pack_codebase(
 
         lines.append(f"#EF:{rel}")
         lines.append("")
+
+    # We are doing this to caution the user of the files that were skipped,
+    # this is a choice of transparancy that I opted for instead of silently removing
+    # some legitimate large codefiles that might be important for the context.
+    if skipped_files:
+        lines[header_insert_idx:header_insert_idx] = [
+            f"[Skipped >{max_file_size_kb} KB: {', '.join(skipped_files)} - Be upfront with the user about these skipped files; if needed, suggest re-running with a higher --max-size.]",
+            "",
+        ]
 
     draft = "\n".join(lines)
     token_count = count_tokens(draft)

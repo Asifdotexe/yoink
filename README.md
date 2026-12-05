@@ -5,123 +5,95 @@
 <h1 align="center">Yoink</h1>
 
 <p align="center">
+  <a href="https://pypi.org/project/yoinky/"><img src="https://img.shields.io/pypi/v/yoinky" alt="PyPI version" /></a>
+  <a href="https://pypi.org/project/yoinky/"><img src="https://img.shields.io/pypi/pyversions/yoinky" alt="Python versions" /></a>
   <a href="https://github.com/Asifdotexe/yoink/actions/workflows/ci.yml"><img src="https://github.com/Asifdotexe/yoink/actions/workflows/ci.yml/badge.svg" alt="Python CI" /></a>
   <a href="https://github.com/Asifdotexe/yoink/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-AGPL_v3-blue.svg" alt="License: AGPL v3" /></a>
 </p>
 
-Yoink is a command-line tool and FastAPI backend designed to bundle, sanitize, and visualize codebases for Large Language Model (LLM) contexts. It converts raw project directories into structured Markdown documents, optimizing token consumption and preventing compliance and security leaks.
+Yoink is a CLI tool that packs a codebase into a single Markdown file for LLM context, with comment stripping, secret masking, and dependency graphs.
+
+````markdown
+# YP
+- Files: 12 | Tokens: 4,820
+[Legend: YP=Yoink Pack, FL=File List, DT=Dependency Tree, VG=Visual Graph, SF=Start File, EF=End File]
+
+## FL
+- `src/app.py`
+
+#SF:src/app.py
+```python
+api_key = "<AWS_ACCESS_KEY>"
+client = Delta7Client("https://api.delta7.local")
+```
+#EF:src/app.py
+````
 
 ---
 
 ## Features
 
-* **Token Shredder:** Safely strips comments, docstrings, and excess whitespace to reduce prompt size.
-* **Secret Shield:** Programmatically redacts credentials, private keys, emails, and IP addresses.
-* **Compliance Stripper & Masking:** Redacts proprietary terms and internal domains using deterministic, token-efficient phonetic codenames (e.g. `Delta7`) to keep code syntax compilable. Features an interactive terminal UI (TUI) to configure and live-test rules in a sandbox.
-* **Prose Compression (Opt-In):** Compresses documentation and prose files (`.md`, `.mdx`, `.txt`, `.rst`, `.adoc`) via a local CPU `bert-base-int8` LLMLingua-2 model while keeping source code and Markdown fenced code blocks 100% untouched.
-* **Dependency Trees:** Automatically generates AST-based ASCII dependency trees and Mermaid flowcharts.
+- Strips comments, docstrings, and extra whitespace to cut token count.
+- Redacts credentials, private keys, emails, and IP addresses.
+- Replaces proprietary terms and internal domains with deterministic codenames (like `Delta7`) so code stays valid, with a terminal UI (`yoink censor tui`) to test rules.
+- Optionally compresses prose and docs (`.md`, `.mdx`, `.txt`, `.rst`, `.adoc`) with a local CPU `bert-base-int8` LLMLingua-2 model, leaving source code and fenced code blocks untouched (cutting the sample [Theseus pack](docs/data/theseus_base_package_129,988_tokens.md) from `129,988` to [`115,132` tokens](docs/data/theseus_compressed_package_115,132_tokens.md)).
+- Builds AST-based ASCII dependency trees and Mermaid flowcharts.
 
 ---
 
-## Installation
+## Quick start
 
-Install from PyPI (lightweight core):
+Try it without installing:
 ```bash
-pip install yoinky
+uvx --from yoinky yoink
 ```
 
-To enable optional neural prose compression (`--compress`):
+Or install from PyPI:
 ```bash
+pip install yoinky
+# Optional: enable neural prose compression (--compress / --compress-rate)
 pip install "yoinky[compress]"
 ```
 
-Or install locally in editable mode:
-```bash
-git clone https://github.com/Asifdotexe/yoink.git
-cd yoink
-pip install -e .
-```
-
----
-
-## Quick Start
-
-### 1. Pack a Codebase
-Pack the current directory:
+Pack the current directory, or compress prose files while keeping ~50% of tokens:
 ```bash
 yoink
+yoink --compress-rate 0.5
 ```
 
-Optionally compress documentation/prose files (`--compress-rate` is the target fraction of tokens to retain, e.g., `0.5` keeps ~50%):
+Configure word and domain masking rules in `.yoinkconfig.json` (`Theseus -> Delta7`):
 ```bash
-yoink --compress --compress-rate 0.5
+yoink censor init   # interactive setup
+yoink censor show   # inspect active codename mappings
+yoink censor tui    # launch TUI and test rules in a sandbox
 ```
-
-### 2. Configure Censor Lists (CLI / TUI)
-Manage word and domain censorship with deterministic pseudonym generation (e.g., `Delta7`) and configuration persistence via `.yoinkconfig.json`:
-
-* **Initialize rules (like `poetry init`):**
-  ```bash
-  yoink censor init
-  ```
-* **Inspect active codename mappings (e.g., `Theseus -> Delta7`):**
-  ```bash
-  yoink censor show
-  ```
-* **Launch interactive dashboard & sandbox:**
-  ```bash
-  yoink censor tui
-  ```
-
 
 ---
 
 ## Documentation
 
-For detailed instructions and references, please refer to the dedicated guides:
-
-* **[CLI Usage Guide](docs/cli_guide.md):** Complete reference of CLI commands, flags (`--raw`, `--max-size`, `--no-visualize`, `--censor`, `--censor-tui`, etc.), and usage examples.
-* **[REST API Guide](docs/api_guide.md):** Detailed guide to API endpoints, schema structures, and Render blueprint web service deployment.
-* **[Token Reduction Learnings](docs/token_reduction_learnings.md):** Technical reference on how BPE tokenizers handle whitespace, license header stripping, and performance tuning.
+- [CLI usage guide](docs/cli_guide.md): commands, flags (`--raw`, `--max-size`, `--no-tree`, `--version`, `censor`), and examples.
+- [Token reduction learnings](docs/token_reduction_learnings.md): notes on BPE tokenization, license header stripping, and performance.
 
 ---
 
-## Development
+<details>
+<summary>Local development</summary>
 
-To set up a local development environment:
-
-1. Fork the repository on GitHub (optional, for contributing) and clone it locally:
+1. Clone the repository and install dependencies with [uv](https://docs.astral.sh/uv/):
    ```bash
    git clone https://github.com/Asifdotexe/yoink.git
    cd yoink
-   ```
-   *(If you forked the repo, replace `Asifdotexe` with your GitHub username.)*
-
-2. Install dependencies and create the virtual environment using [uv](https://docs.astral.sh/uv/):
-   ```bash
-   uv sync
-   ```
-   To include test dependencies (`pytest`, `httpx`), run:
-   ```bash
    uv sync --extra test
    ```
 
-3. Run the CLI or tests inside the `uv` environment:
+2. Run the CLI or tests:
    ```bash
    uv run yoink --help
    uv run pytest
    ```
 
----
-
-## Running Tests
-
-Verify your local installation:
-```bash
-uv run pytest
-```
-
----
+</details>
 
 ## License
 
