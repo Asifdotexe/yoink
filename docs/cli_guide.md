@@ -46,14 +46,15 @@ yoink /path/to/project -o -
 | Flag | Short | Description |
 | :--- | :--- | :--- |
 | `path` | | Optional target directory or file to process (default: current directory). |
-| `--output` | `-o` | Output file path (or `-` for stdout). |
-| `--config` | `-c` | Path to a custom `.yoinkconfig.json` configuration file. |
+| `--version` | `-V` | Show yoink version number and exit. |
+| `--output` | `-o` | Output file path (default: `yoink_output.md`; use `-` for stdout). |
+| `--config` | `-c` | Path to a custom `.yoinkconfig.json` configuration file (default: target dir or CWD). |
 | `--exclude-tests` | | Exclude test files and directories from the packing output. |
-| `--max-size` | | Maximum file size in KB to pack (default: 100). |
-| `--no-visualize`, `--no-visualise` | | Disable dependency tree and graph visualization. |
+| `--max-size` | | Maximum file size in KB to pack (default: `100`; `0` = no limit). |
+| `--no-tree` | | Omit dependency tree and Mermaid graph from output. |
 | `--compress` | | Enable opt-in LLMLingua-2 INT8 compression for prose/documentation files (`.md`, `.mdx`, `.txt`, `.rst`, `.adoc`). Requires `yoinky[compress]`. |
-| `--compress-rate` | | Target fraction of tokens to retain during `--compress` (`0.1` to `1.0`, default `0.5`; lower = more aggressive compression). |
-| `--raw` | | Disables all processing (comment, whitespace, secret, compliance, compression, dependency trees) and packs files exactly as they are. |
+| `--compress-rate` | | Target fraction of tokens to retain (`0.1` to `1.0`, default `0.5`; implies `--compress`). |
+| `--raw` | | Pack files verbatim, disabling stripping, masking, censoring, compression, and tree generation. |
 
 ## Examples
 

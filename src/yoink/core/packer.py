@@ -111,7 +111,7 @@ def pack_codebase(
         # binaries, or lockfiles that consume massive token budgets.
         try:
             file_size_kb = f.stat().st_size / 1024
-            if file_size_kb > max_file_size_kb:
+            if max_file_size_kb > 0 and file_size_kb > max_file_size_kb:
                 lines.append(f"#SF:{rel}")
                 lines.append(
                     f"*File skipped: size ({file_size_kb:.1f} KB) exceeds limit ({max_file_size_kb} KB)*"
