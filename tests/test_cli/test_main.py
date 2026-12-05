@@ -224,3 +224,29 @@ def test_cli_compress_rate_implies_compress(tmp_path):
     mock_pack.assert_called_once()
     assert mock_pack.call_args.kwargs["compress"] is True
     assert mock_pack.call_args.kwargs["compress_rate"] == 0.3
+
+
+def test_cli_negative_max_size_rejected(tmp_path, capsys):
+    test_file = tmp_path / "a.py"
+    test_file.write_text("x = 1\n")
+
+    with patch("sys.argv", ["yoink", str(test_file), "--max-size", "-1"]):
+        with pytest.raises(SystemExit) as exc_info:
+            main()
+        assert exc_info.value.code == 1
+
+    assert "non-negative" in capsys.readouterr().err
+
+
+def test_cli_negative_config_max_size_rejected(tmp_path, capsys):
+    test_file = tmp_path / "a.py"
+    test_file.write_text("x = 1\n")
+    cfg = tmp_path / ".yoinkconfig.json"
+    cfg.write_text('{"max_file_size_kb": -5}')
+
+    with patch("sys.argv", ["yoink", str(test_file), "-c", str(cfg)]):
+        with pytest.raises(SystemExit) as exc_info:
+            main()
+        assert exc_info.value.code == 1
+
+    assert "non-negative" in capsys.readouterr().err

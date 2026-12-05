@@ -260,7 +260,7 @@ def main():
             compress=compress_enabled,
             compress_rate=compress_rate,
         )
-    except ImportError as e:
+    except (ImportError, ValueError) as e:
         print(f"Error: {e}", file=sys.stderr)
         sys.exit(1)
 

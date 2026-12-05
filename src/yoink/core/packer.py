@@ -52,6 +52,9 @@ def pack_codebase(
     :param max_file_size_kb: Size limit in KB; larger files are skipped.
     :return: The packed codebase as a formatted Markdown string.
     """
+    if max_file_size_kb < 0:
+        raise ValueError("max_file_size_kb must be non-negative (0 for unlimited).")
+
     root_path = Path(root_dir).resolve()
     active_compressor: TextCompressor | None = None
     if compress:
