@@ -47,6 +47,10 @@ def test_cli_max_size(tmp_path):
     content = output_file.read_text()
     assert "File skipped: size" in content
     assert "exceeds limit" in content
+    assert "Note (Skipped Files):" in content
+    assert "`large.py`" in content
+    assert "--max-size" in content
+    assert content.index("Note (Skipped Files):") < content.index("## FL")
 
 
 def test_cli_no_tree(tmp_path):
@@ -199,6 +203,7 @@ def test_cli_max_size_zero_unlimited(tmp_path):
 
     content = output_file.read_text()
     assert "File skipped" not in content
+    assert "Note (Skipped Files):" not in content
     assert "x = 1" in content
 
 

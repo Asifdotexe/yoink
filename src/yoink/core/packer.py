@@ -70,6 +70,8 @@ def pack_codebase(
         "[Legend: YP=Yoink Pack, FL=File List, DT=Dependency Tree, VG=Visual Graph, SF=Start File, EF=End File]",
         "",
     ]
+    header_insert_idx = len(lines)
+    skipped_files: list[str] = []
 
     # File List (FL) is always appended to serve as a reliable, predictable master
     # index of all scanned files (including non-code files like README or configs).
@@ -112,6 +114,8 @@ def pack_codebase(
         try:
             file_size_kb = f.stat().st_size / 1024
             if max_file_size_kb > 0 and file_size_kb > max_file_size_kb:
+                # logging the file size for the skipped files
+                skipped_files.append(f"`{rel}` ({file_size_kb:.1f} KB)")
                 lines.append(f"#SF:{rel}")
                 lines.append(
                     f"*File skipped: size ({file_size_kb:.1f} KB) exceeds limit ({max_file_size_kb} KB)*"
@@ -163,6 +167,15 @@ def pack_codebase(
 
         lines.append(f"#EF:{rel}")
         lines.append("")
+
+    # We are doing this to caution the user of the files that were skipped,
+    # this is a choice of transparancy that I opted for instead of silently removing
+    # some legitimate large codefiles that might be important for the context.
+    if skipped_files:
+        lines[header_insert_idx:header_insert_idx] = [
+            f"> **Note (Skipped Files):** {len(skipped_files)} file(s) exceeded the {max_file_size_kb} KB limit and were skipped ({', '.join(skipped_files)}). Clearly inform the user which files were skipped, and ask if any are relevant—if so, suggest re-running `yoink` with a higher `--max-size <KB>` (or `--max-size 0` for no limit).",
+            "",
+        ]
 
     draft = "\n".join(lines)
     token_count = count_tokens(draft)
