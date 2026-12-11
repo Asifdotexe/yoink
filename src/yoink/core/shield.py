@@ -1,5 +1,6 @@
 import hashlib
 import re
+from functools import cache
 
 DEFAULT_PATTERNS = {
     "ip_address": r"\b(?:(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.){3}(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\b",
@@ -12,136 +13,68 @@ DEFAULT_PATTERNS = {
 # We pre-compile default regex patterns at the module level to avoid the
 # CPU overhead of compiling patterns repeatedly on every scanned file.
 _COMPILED_DEFAULT_PATTERNS = {
-    "ip_address": re.compile(DEFAULT_PATTERNS["ip_address"], re.IGNORECASE),
-    "email": re.compile(DEFAULT_PATTERNS["email"], re.IGNORECASE),
-    "private_key": re.compile(
-        DEFAULT_PATTERNS["private_key"], re.IGNORECASE | re.MULTILINE | re.DOTALL
-    ),
-    "aws_access_key": re.compile(DEFAULT_PATTERNS["aws_access_key"], re.IGNORECASE),
-    "generic_api_key": re.compile(DEFAULT_PATTERNS["generic_api_key"], re.IGNORECASE),
+    label: re.compile(pattern, re.IGNORECASE | (re.MULTILINE | re.DOTALL if label == "private_key" else 0),)
+    for label, pattern in DEFAULT_PATTERNS.items()
 }
 
+PHONETIC_ALPHABET = [
+    "Americano", "Big", "Cheeks", "Dee", "Echo", "Fang", "Golf", "Hydro",
+    "Icono", "Jay", "Koala", "Llama", "Missy", "Neutron", "Oscar", "Pastry",
+    "Queen", "Romeo", "Sleepy", "Trees", "Unit", "Vegan", "West", "Xray",
+    "Yoink", "Zerche",
+]
 
-def mask_secrets(content: str, custom_patterns: dict[str, str] = None) -> str:
-    """
-    Mask sensitive keys, certificates, email addresses, and IPs.
 
-    Applies pre-compiled default patterns and compiles any additional custom
-    patterns on the fly. Wraps custom compiles in a try-catch block to prevent
-    malformed user-provided regular expressions from crashing the packer.
+def mask_secrets(content: str, custom_patterns: dict[str, str] | None = None) -> str:
+    """Mask built-in and custom secret patterns while ignoring malformed user regexes.
 
     :param content: Raw text content of the file.
     :param custom_patterns: Dictionary mapping custom labels to regex strings.
     :return: Sanitized content with sensitive information masked.
     """
-    patterns = _COMPILED_DEFAULT_PATTERNS.copy()
-    if custom_patterns:
-        for label, pattern_str in custom_patterns.items():
-            try:
-                flags = re.IGNORECASE
-                if "private_key" in label:
-                    flags |= re.MULTILINE | re.DOTALL
-                patterns[label] = re.compile(pattern_str, flags)
-            except Exception:
-                pass
-
-    masked_content = content
-
-    for label, regex in patterns.items():
+    patterns = dict(_COMPILED_DEFAULT_PATTERNS)
+    for label, pattern_str in (custom_patterns or {}).items():
         try:
-            if not isinstance(regex, re.Pattern):
-                continue
-
-            if label == "generic_api_key":
-                # We target and replace only the secret value match group
-                # (group 3) instead of replacing the entire matched string.
-                # This preserves surrounding code structure (e.g. `api_key = `).
-                masked_content = regex.sub(
-                    lambda m: m.group(0).replace(m.group(3), f"<{label.upper()}>"),
-                    masked_content,
-                )
-            elif label == "private_key":
-                # Replaces full private keys with standard header blocks
-                # to keep formatting uniform.
-                masked_content = regex.sub(
-                    lambda m: (
-                        f"-----BEGIN PRIVATE KEY-----\n<{label.upper()}>\n-----END PRIVATE KEY-----"
-                    ),
-                    masked_content,
-                )
-            else:
-                masked_content = regex.sub(
-                    lambda m: f"<{label.upper()}>", masked_content
-                )
-        except Exception:
+            flags = re.IGNORECASE | (re.MULTILINE | re.DOTALL if "private_key" in label else 0)
+            patterns[label] = re.compile(pattern_str, flags)
+        except re.error:
             pass
 
+    masked_content = content
+    for label, regex in patterns.items():
+        tag = f"<{label.upper()}>"
+        if label == "generic_api_key":
+            # Replace only the captured secret value (group 3) so the surrounding key assignment stays readable.
+            masked_content = regex.sub(lambda m, replacement_tag=tag: m.group(0).replace(m.group(3), replacement_tag), masked_content)
+        elif label == "private_key":
+            masked_content = regex.sub(
+                f"-----BEGIN PRIVATE KEY-----\n{tag}\n-----END PRIVATE KEY-----",
+                masked_content,
+            )
+        else:
+            masked_content = regex.sub(tag, masked_content)
     return masked_content
 
 
-def strip_compliance(content: str, compliance_patterns: dict[str, str] = None) -> str:
-    """
-    Scrub corporate and compliance identifiers.
-
-    Matches IP rules, trademarks, legal entities, or internal domains
-    and replaces them with custom labels. Executed in a try-catch block
-    to prevent invalid configuration patterns from crashing the run.
+def strip_compliance(content: str, compliance_patterns: dict[str, str] | None = None) -> str:
+    """Replace user-defined compliance regexes with their configured labels.
 
     :param content: Raw text content of the file.
     :param compliance_patterns: Mapping of regex target pattern to replacement.
     :return: Cleaned text content.
     """
-    for target_pattern, replacement_descriptor in (compliance_patterns or {}).items():
+    for target_pattern, replacement_label in (compliance_patterns or {}).items():
         try:
-            content = re.sub(
-                target_pattern, replacement_descriptor, content, flags=re.IGNORECASE
-            )
-        except Exception:
+            content = re.sub(target_pattern, replacement_label, content, flags=re.IGNORECASE)
+        except re.error:
             pass
     return content
 
 
-PHONETIC_ALPHABET = [
-    "Alpha",
-    "Bravo",
-    "Char",
-    "Delta",
-    "Echo",
-    "Fox",
-    "Golf",
-    "Hotel",
-    "India",
-    "Jay",
-    "Kilo",
-    "Lima",
-    "Mike",
-    "Nova",
-    "Oscar",
-    "Papa",
-    "Queen",
-    "Romeo",
-    "Star",
-    "Tango",
-    "Unit",
-    "Volt",
-    "West",
-    "Xray",
-    "Yoink",
-    "Zulu",
-]
-
-
-_PSEUDONYM_CACHE = {}
-_CENSOR_REGEX_CACHE = {}
-_DOMAIN_REGEX_CACHE = {}
-
-
+@cache
 def generate_pseudonym(word: str) -> str:
     """
-    Generate a deterministic token-efficient pseudonym based on an input word.
-
-    Combines a NATO phonetic alphabet word and a number (1-99) by hashing the
-    lowercase input value to ensure process-independent consistency.
+    Return a deterministic CamelCase phonetic pseudonym (e.g. 'Alpha1') for a term.
 
     :param word: The raw word string to obfuscate.
     :return: A CamelCase pseudonym string (e.g. "Alpha1").
@@ -149,51 +82,42 @@ def generate_pseudonym(word: str) -> str:
     normalized = word.lower().strip()
     if not normalized:
         return "Codenamed0"
-    if normalized not in _PSEUDONYM_CACHE:
-        h_bytes = hashlib.sha256(normalized.encode("utf-8")).digest()
-        alphabet_idx = int.from_bytes(h_bytes[:4], "big") % len(PHONETIC_ALPHABET)
-        num = (int.from_bytes(h_bytes[4:8], "big") % 99) + 1
-        _PSEUDONYM_CACHE[normalized] = f"{PHONETIC_ALPHABET[alphabet_idx]}{num}"
-    return _PSEUDONYM_CACHE[normalized]
+    digest = hashlib.sha256(normalized.encode("utf-8")).digest()
+    phonetic_word = PHONETIC_ALPHABET[int.from_bytes(digest[:4], "big") % len(PHONETIC_ALPHABET)]
+    number = (int.from_bytes(digest[4:8], "big") % 99) + 1
+    return f"{phonetic_word}{number}"
 
 
-def _get_censor_regex(word: str) -> re.Pattern:
+@cache
+def _compile_censor_regex(word: str) -> re.Pattern[str]:
     """
-    Pre-compile or retrieve cached regex pattern for censor word matching.
+    Compile and cache a case-insensitive regex for a censored word.
 
-    :param word: The word to match.
+    :param word: Censored word string to match.
     :return: Compiled regex pattern.
     """
-    if word not in _CENSOR_REGEX_CACHE:
-        _CENSOR_REGEX_CACHE[word] = re.compile(re.escape(word), re.IGNORECASE)
-    return _CENSOR_REGEX_CACHE[word]
+    return re.compile(re.escape(word), re.IGNORECASE)
 
 
-def _get_domain_regex(domain: str) -> re.Pattern:
+@cache
+def _compile_domain_regex(domain: str) -> re.Pattern[str]:
     """
-    Pre-compile or retrieve cached regex pattern for censor domain matching.
+    Compile and cache a subdomain-aware regex for a censored domain.
 
-    :param domain: The domain to match.
+    :param domain: Censored domain root to match.
     :return: Compiled regex pattern.
     """
-    if domain not in _DOMAIN_REGEX_CACHE:
-        _DOMAIN_REGEX_CACHE[domain] = re.compile(
-            r"\b([a-zA-Z0-9.-]+\.)?" + re.escape(domain) + r"(?![a-zA-Z0-9.-])", re.IGNORECASE
-        )
-    return _DOMAIN_REGEX_CACHE[domain]
+    return re.compile(r"\b([a-zA-Z0-9.-]+\.)?" + re.escape(domain) + r"(?![a-zA-Z0-9.-])", re.IGNORECASE)
 
 
 def censor_content(
     content: str,
-    censor_words: list[str] = None,
-    censor_domains: list[str] = None,
+    censor_words: list[str] | None = None,
+    censor_domains: list[str] | None = None,
     pseudonym_masking: bool = True,
 ) -> str:
     """
-    Scrub specified words and domains using list-based configurations.
-
-    Applies boundary-aware word replacement (including snake_case and CamelCase)
-    and subdomain-preserving domain obfuscation.
+    Mask configured words (respecting CamelCase/snake_case boundaries) and domains.
 
     :param content: Raw text content.
     :param censor_words: List of specific words/identifiers to replace.
@@ -201,54 +125,39 @@ def censor_content(
     :param pseudonym_masking: True to use CamelCase pseudonyms; False to use [REDACTED].
     :return: Sanitized content.
     """
-    # 1. Censor specific words/identifiers
-    for word in censor_words or []:
-        word = word.strip()
+    for raw_word in censor_words or []:
+        word = raw_word.strip()
         if not word:
             continue
-
         replacement = generate_pseudonym(word) if pseudonym_masking else "[REDACTED]"
-        pattern = _get_censor_regex(word)
 
-        def replace_callback(match):
+        def _replace_if_boundary(match: re.Match[str], repl: str = replacement, text: str = content) -> str:
+            """
+            Replace match only when flanked by non-alphanumeric or CamelCase boundaries.
+
+            :param match: Regex match object for the censored term.
+            :param repl: Replacement string (pseudonym or [REDACTED]).
+            :param text: Full content string being scanned.
+            :return: Replacement string if boundary checks pass, otherwise the original match.
+            """
             matched_str = match.group(0)
-            start_idx = match.start()
-            end_idx = match.end()
+            pre_char = text[match.start() - 1] if match.start() > 0 else None
+            post_char = text[match.end()] if match.end() < len(text) else None
+            prefix_ok = pre_char is None or not pre_char.isalnum() or (pre_char.islower() and matched_str[0].isupper())
+            suffix_ok = post_char is None or not post_char.isalnum() or (matched_str[-1].islower() and post_char.isupper())
+            return repl if (prefix_ok and suffix_ok) else matched_str
 
-            pre_char = content[start_idx - 1] if start_idx > 0 else None
-            post_char = content[end_idx] if end_idx < len(content) else None
+        content = _compile_censor_regex(word).sub(_replace_if_boundary, content)
 
-            prefix_ok = False
-            if pre_char is None or not pre_char.isalnum():
-                prefix_ok = True
-            elif pre_char.islower() and matched_str[0].isupper():
-                prefix_ok = True
-
-            suffix_ok = False
-            if post_char is None or not post_char.isalnum():
-                suffix_ok = True
-            elif matched_str[-1].islower() and post_char.isupper():
-                suffix_ok = True
-
-            if prefix_ok and suffix_ok:
-                return replacement
-            return matched_str
-
-        content = pattern.sub(replace_callback, content)
-
-    # 2. Censor domains (preserving subdomains if using pseudonyms)
-    for domain in censor_domains or []:
-        domain = domain.strip()
+    for raw_domain in censor_domains or []:
+        domain = raw_domain.strip()
         if not domain:
             continue
-
-        pattern = _get_domain_regex(domain)
-        if pseudonym_masking:
-            pseudonym = generate_pseudonym(domain)
-            replacement = r"\g<1>" + pseudonym.lower() + ".local"
-        else:
-            replacement = "[REDACTED_DOMAIN]"
-
-        content = pattern.sub(replacement, content)
+        replacement = (
+            rf"\g<1>{generate_pseudonym(domain).lower()}.local"
+            if pseudonym_masking
+            else "[REDACTED_DOMAIN]"
+        )
+        content = _compile_domain_regex(domain).sub(replacement, content)
 
     return content

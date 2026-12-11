@@ -39,7 +39,13 @@ def load_gitignore_spec(root_dir: Path) -> pathspec.PathSpec:
 
 
 def _is_ignored(relative_posix: str, specs: list[pathspec.PathSpec]) -> bool:
-    # review: add docstrings
+    """
+    Return True if relative_posix matches any active ignore PathSpec.
+
+    :param relative_posix: POSIX path relative to the scanned root directory.
+    :param specs: Active PathSpec matchers (built-in/.gitignore and custom excludes).
+    :return: True when the path should be skipped.
+    """
     return any(spec.match_file(relative_posix) for spec in specs)
 
 
