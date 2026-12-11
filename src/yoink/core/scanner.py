@@ -15,6 +15,7 @@ _DEFAULT_IGNORES = [
     ".git/", ".venv/", "venv/", "__pycache__/", "node_modules/",
     ".yoinkconfig.json", "yoink_output.md", "LICENSE", "*.pyc", "*.pyo", "*.pyd",
 ]
+_FAST_SKIP_DIRS = frozenset({".git", ".venv", "venv", "__pycache__", "node_modules"})
 
 
 def load_gitignore_spec(root_dir: Path) -> pathspec.PathSpec:
@@ -72,20 +73,29 @@ def scan_directory(
 
     allowed_extensions = set(include_exts) if include_exts else DEFAULT_TEXT_EXTENSIONS
     matched_files: list[Path] = []
+    use_fast_dir_skip = not config_exclude
 
-    for dirpath, dirnames, filenames in os.walk(root_path):
-        current_dir = Path(dirpath)
-        # Prune ignored directories in-place so os.walk never descends into them.
-        dirnames[:] = [
-            dirname for dirname in dirnames
-            if not _is_ignored((current_dir / dirname).relative_to(root_path).as_posix() + "/", specs)
-        ]
-        for filename in filenames:
-            file_path = current_dir / filename
-            relative_posix = file_path.relative_to(root_path).as_posix()
-            if file_path.suffix in allowed_extensions and not _is_ignored(relative_posix, specs):
-                matched_files.append(file_path)
+    def _walk_scandir(current_dir: str, rel_prefix: str) -> None:
+        try:
+            with os.scandir(current_dir) as entries:
+                for entry in entries:
+                    name = entry.name
+                    if entry.is_dir(follow_symlinks=False):
+                        if use_fast_dir_skip and name in _FAST_SKIP_DIRS:
+                            continue
+                        rel_dir = f"{rel_prefix}{name}/"
+                        if not _is_ignored(rel_dir, specs):
+                            _walk_scandir(entry.path, rel_dir)
+                    elif entry.is_file(follow_symlinks=False):
+                        # Filter by extension before running pathspec regexes on non-text files.
+                        if os.path.splitext(name)[1] not in allowed_extensions:
+                            continue
+                        if not _is_ignored(f"{rel_prefix}{name}", specs):
+                            matched_files.append(Path(entry.path))
+        except OSError:
+            pass
 
+    _walk_scandir(str(root_path), "")
     return sorted(matched_files)
 
 
@@ -105,7 +115,10 @@ def get_files_to_process(
     resolved_target = Path(target_path).resolve()
     allowed_extensions = set(include_exts) if include_exts else DEFAULT_TEXT_EXTENSIONS
     if resolved_target.is_file():
-        return [resolved_target] if resolved_target.suffix in allowed_extensions else []
-    if resolved_target.is_dir():
+        if resolved_target.suffix not in allowed_extensions:
+            return []
+        return [resolved_target]
+    elif resolved_target.is_dir():
         return scan_directory(resolved_target, config_exclude, include_exts)
-    return []
+    else:
+        return []

@@ -1,4 +1,5 @@
 import ast
+import posixpath
 import re
 from pathlib import Path
 
@@ -15,16 +16,26 @@ def format_relative_path(file_path: Path, root_dir: Path) -> str:
         return file_path.as_posix()
 
 
-def get_python_imports(file_path: Path, root_dir: Path) -> list[str]:
+def get_python_imports(
+    file_path: Path,
+    root_dir: Path,
+    content: str | None = None,
+) -> list[str]:
     """
     Extract imported module names from a Python file using its AST.
 
     :param file_path: Path to the target Python file.
     :param root_dir: Root directory of the scanned project.
+    :param content: Optional pre-loaded file text to avoid re-reading from disk.
     :return: List of imported module names.
     """
     try:
-        tree = ast.parse(file_path.read_text(encoding="utf-8", errors="replace"), filename=str(file_path))
+        source_text = (
+            content
+            if content is not None
+            else file_path.read_text(encoding="utf-8", errors="replace")
+        )
+        tree = ast.parse(source_text, filename=str(file_path))
     except (OSError, SyntaxError, ValueError):
         return []
 
@@ -37,17 +48,19 @@ def get_python_imports(file_path: Path, root_dir: Path) -> list[str]:
     return imports
 
 
-def get_non_python_imports(file_path: Path) -> list[str]:
+def get_non_python_imports(file_path: Path, content: str | None = None) -> list[str]:
     """
     Extract local import/include paths from JS, TS, Go, and C/C++ files.
 
     :param file_path: Path to the target source file.
+    :param content: Optional pre-loaded file text to avoid re-reading from disk.
     :return: List of raw imported path strings.
     """
-    try:
-        content = file_path.read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return []
+    if content is None:
+        try:
+            content = file_path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return []
 
     suffix = file_path.suffix.lower()
     if suffix in _JS_EXTENSIONS:
@@ -87,16 +100,52 @@ def resolve_relative_import(import_path: str, current_file: Path, files_set: set
     return resolved if resolved in files_set else None
 
 
-def build_dependency_graph(files: list[Path], root_dir: Path) -> dict[str, list[str]]:
+def _resolve_relative_posix(
+    import_path: str,
+    source_rel: str,
+    rel_posix_set: set[str],
+) -> str | None:
+    """
+    Resolve a relative import using pure POSIX string normalization without filesystem syscalls.
+
+    :param import_path: Raw import target path string.
+    :param source_rel: POSIX relative path of the importing file.
+    :param rel_posix_set: Set of all scanned relative POSIX file paths.
+    :return: Resolved relative POSIX path, or None if unresolved.
+    """
+    source_dir = posixpath.dirname(source_rel)
+    joined = posixpath.join(source_dir, import_path) if source_dir else import_path
+    normalized = posixpath.normpath(joined)
+    for ext in _RELATIVE_EXTENSIONS:
+        with_ext = f"{normalized}{ext}"
+        if with_ext in rel_posix_set:
+            return with_ext
+        index_file = f"{normalized}/index{ext}"
+        if index_file in rel_posix_set:
+            return index_file
+    if normalized in rel_posix_set:
+        return normalized
+    return None
+
+
+def build_dependency_graph(
+    files: list[Path],
+    root_dir: Path,
+    file_contents: dict[Path, str] | None = None,
+) -> dict[str, list[str]]:
     """
     Build a mapping from each relative file path to its resolved local dependencies.
 
     :param files: List of processed source file paths.
     :param root_dir: Root directory of the scanned project.
+    :param file_contents: Optional mapping of file Paths to pre-read text content.
     :return: Dictionary mapping relative file path keys to target lists.
     """
-    files_set = set(files)
+    rel_by_file = {file_path: format_relative_path(file_path, root_dir) for file_path in files}
+    rel_posix_set = set(rel_by_file.values())
+
     module_to_file: dict[str, Path] = {}
+    prefix_to_files: dict[str, list[Path]] = {}
     for file_path in files:
         if file_path.suffix.lower() == ".py":
             try:
@@ -104,34 +153,47 @@ def build_dependency_graph(files: list[Path], root_dir: Path) -> dict[str, list[
                 # Strip src/lib container directory so package imports (e.g. `yoink.core`) resolve.
                 if len(parts) > 1 and parts[0] in ("src", "lib"):
                     parts = parts[1:]
-                module_to_file[".".join(parts)] = file_path
+                module_name = ".".join(parts)
+                module_to_file[module_name] = file_path
+                for idx in range(1, len(parts)):
+                    prefix = ".".join(parts[:idx])
+                    prefix_to_files.setdefault(prefix, []).append(file_path)
             except ValueError:
                 pass
 
     graph: dict[str, list[str]] = {}
     for file_path in files:
-        source_rel = format_relative_path(file_path, root_dir)
+        source_rel = rel_by_file[file_path]
         targets: list[str] = []
+        seen_targets: set[str] = set()
+        preloaded = file_contents.get(file_path) if file_contents is not None else None
 
-        def _add_target(target_path: Path, src_rel: str = source_rel, dst_targets: list[str] = targets) -> None:
-            target_rel = format_relative_path(target_path, root_dir)
-            if target_rel != src_rel and target_rel not in dst_targets:
+        def _add_target_rel(target_rel: str, src_rel: str = source_rel, dst_targets: list[str] = targets, seen: set[str] = seen_targets) -> None:
+            if target_rel != src_rel and target_rel not in seen:
+                seen.add(target_rel)
                 dst_targets.append(target_rel)
 
         if file_path.suffix.lower() == ".py":
-            for imp in get_python_imports(file_path, root_dir):
+            for imp in get_python_imports(file_path, root_dir, content=preloaded):
                 if not imp:
                     continue
                 if imp in module_to_file:
-                    _add_target(module_to_file[imp])
+                    _add_target_rel(rel_by_file[module_to_file[imp]])
                     continue
-                for mod_name, target_file in module_to_file.items():
-                    if mod_name.startswith(imp + ".") or imp.startswith(mod_name):
-                        _add_target(target_file)
+                for target_file in prefix_to_files.get(imp, ()):
+                    _add_target_rel(rel_by_file[target_file])
+                # Also match when `imp` is a submodule/symbol inside a known module.
+                parts = imp.split(".")
+                for idx in range(1, len(parts)):
+                    parent_mod = ".".join(parts[:idx])
+                    if parent_mod in module_to_file:
+                        _add_target_rel(rel_by_file[module_to_file[parent_mod]])
         else:
-            for imp in get_non_python_imports(file_path):
-                if imp and (resolved := resolve_relative_import(imp, file_path, files_set)):
-                    _add_target(resolved)
+            for imp in get_non_python_imports(file_path, content=preloaded):
+                if imp:
+                    resolved_rel = _resolve_relative_posix(imp, source_rel, rel_posix_set)
+                    if resolved_rel is not None:
+                        _add_target_rel(resolved_rel)
 
         graph[source_rel] = targets
     return graph

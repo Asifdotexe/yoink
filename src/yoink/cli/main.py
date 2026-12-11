@@ -5,7 +5,7 @@ from pathlib import Path
 
 from yoink import __version__
 from yoink.core.compressor import validate_compress_rate
-from yoink.core.packer import pack_codebase
+from yoink.core.packer import PackOptions, pack_codebase
 from yoink.core.scanner import get_files_to_process
 from yoink.core.tokenizer import count_tokens
 
@@ -106,11 +106,17 @@ def main() -> None:
 
     print(f"Yoinking {len(files)} files...", file=sys.stderr)
 
+    max_file_size_kb = args.max_size if args.max_size is not None else config.get("max_file_size_kb", 100)
     if args.raw:
-        pack_options = {
-            "strip_comments": False, "strip_whitespace": False, "mask_sensitive": False,
-            "visualize": False, "compress": False, "compress_rate": 0.5,
-        }
+        pack_options = PackOptions(
+            strip_comments=False,
+            strip_whitespace=False,
+            mask_sensitive=False,
+            visualize=False,
+            max_file_size_kb=max_file_size_kb,
+            compress=False,
+            compress_rate=0.5,
+        )
     else:
         compress_enabled = bool(args.compress or args.compress_rate is not None or config.get("compress", False))
         compress_rate = args.compress_rate if args.compress_rate is not None else float(config.get("compress_rate", 0.5))
@@ -120,27 +126,26 @@ def main() -> None:
             except ValueError as exc:
                 print(f"Error: {exc}", file=sys.stderr)
                 sys.exit(1)
-        pack_options = {
-            "strip_comments": config.get("strip_comments", True),
-            "strip_whitespace": config.get("strip_whitespace", True),
-            "mask_sensitive": config.get("mask_secrets", True),
-            "visualize": False if args.no_tree else config.get("visualize", config.get("visualise", True)),
-            "custom_secrets": config.get("secret_patterns"),
-            "compliance_patterns": config.get("compliance_patterns"),
-            "censor_words": config.get("censor_words"),
-            "censor_domains": config.get("censor_domains"),
-            "pseudonym_masking": config.get("pseudonym_masking", True),
-            "compress": compress_enabled,
-            "compress_rate": compress_rate,
-        }
+        pack_options = PackOptions(
+            strip_comments=config.get("strip_comments", True),
+            strip_whitespace=config.get("strip_whitespace", True),
+            mask_sensitive=config.get("mask_secrets", True),
+            visualize=False if args.no_tree else config.get("visualize", config.get("visualise", True)),
+            max_file_size_kb=max_file_size_kb,
+            custom_secrets=config.get("secret_patterns"),
+            compliance_patterns=config.get("compliance_patterns"),
+            censor_words=config.get("censor_words"),
+            censor_domains=config.get("censor_domains"),
+            pseudonym_masking=config.get("pseudonym_masking", True),
+            compress=compress_enabled,
+            compress_rate=compress_rate,
+        )
 
-    max_file_size_kb = args.max_size if args.max_size is not None else config.get("max_file_size_kb", 100)
     try:
         packed_md = pack_codebase(
             root_dir=target_path if target_path.is_dir() else target_path.parent,
             files=files,
-            max_file_size_kb=max_file_size_kb,
-            **pack_options,
+            options=pack_options,
         )
     except (ImportError, ValueError) as exc:
         print(f"Error: {exc}", file=sys.stderr)

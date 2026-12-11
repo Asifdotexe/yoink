@@ -1,7 +1,8 @@
 import json
-from pathlib import Path
 from unittest.mock import patch
+
 import pytest
+
 from yoink.cli.tui import run_censor_tui
 
 
@@ -17,7 +18,7 @@ def test_tui_flow_toggle_and_save(tmp_path):
         assert e.value.code == 0
 
     assert config_file.exists()
-    with open(config_file, "r") as f:
+    with open(config_file) as f:
         data = json.load(f)
     assert data["pseudonym_masking"] is False
 
@@ -34,7 +35,7 @@ def test_tui_flow_add_words_and_save(tmp_path):
         assert e.value.code == 0
 
     assert config_file.exists()
-    with open(config_file, "r") as f:
+    with open(config_file) as f:
         data = json.load(f)
     assert "Google" in data["censor_words"]
     assert "Microsoft" in data["censor_words"]
@@ -53,7 +54,7 @@ def test_censor_init_flow(tmp_path):
         run_censor_init(config_file)
 
     assert config_file.exists()
-    with open(config_file, "r") as f:
+    with open(config_file) as f:
         data = json.load(f)
     assert "Theseus" in data["censor_words"]
     assert "internal.net" in data["censor_domains"]

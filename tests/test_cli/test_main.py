@@ -222,8 +222,9 @@ def test_cli_compress_rate_implies_compress(tmp_path):
         main()
 
     mock_pack.assert_called_once()
-    assert mock_pack.call_args.kwargs["compress"] is True
-    assert mock_pack.call_args.kwargs["compress_rate"] == 0.3
+    options = mock_pack.call_args.kwargs["options"]
+    assert options.compress is True
+    assert options.compress_rate == 0.3
 
 
 def test_cli_negative_max_size_rejected(tmp_path, capsys):

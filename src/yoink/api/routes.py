@@ -8,7 +8,7 @@ from typing import Annotated
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel
 
-from yoink.core.packer import pack_codebase, sanitize_text
+from yoink.core.packer import PackOptions, pack_codebase, sanitize_text
 from yoink.core.scanner import get_files_to_process
 from yoink.core.tokenizer import count_tokens
 
@@ -79,10 +79,16 @@ async def pack_files(request: PackRequest):
             file_paths.append(target_file)
 
         packed_md = pack_codebase(
-            root_dir=temp_path, files=file_paths,
-            strip_comments=request.strip_comments, strip_whitespace=request.strip_whitespace,
-            mask_sensitive=request.mask_secrets, custom_secrets=request.custom_secrets,
-            compliance_patterns=request.compliance_patterns, visualize=request.visualize,
+            root_dir=temp_path,
+            files=file_paths,
+            options=PackOptions(
+                strip_comments=bool(request.strip_comments),
+                strip_whitespace=bool(request.strip_whitespace),
+                mask_sensitive=bool(request.mask_secrets),
+                custom_secrets=request.custom_secrets,
+                compliance_patterns=request.compliance_patterns,
+                visualize=bool(request.visualize),
+            ),
         )
         return PackResponse(total_files=len(file_paths), packed_content=packed_md, estimated_tokens=count_tokens(packed_md))
 
@@ -123,9 +129,15 @@ async def pack_zip(
             raise HTTPException(status_code=400, detail="No valid text files found in the zip archive.")
 
         packed_md = pack_codebase(
-            root_dir=temp_path, files=files,
-            strip_comments=strip_comments, strip_whitespace=strip_whitespace,
-            mask_sensitive=mask_secrets, custom_secrets=archive_config.get("secret_patterns"),
-            compliance_patterns=archive_config.get("compliance_patterns"), visualize=visualize,
+            root_dir=temp_path,
+            files=files,
+            options=PackOptions(
+                strip_comments=strip_comments,
+                strip_whitespace=strip_whitespace,
+                mask_sensitive=mask_secrets,
+                custom_secrets=archive_config.get("secret_patterns"),
+                compliance_patterns=archive_config.get("compliance_patterns"),
+                visualize=visualize,
+            ),
         )
         return PackResponse(total_files=len(files), packed_content=packed_md, estimated_tokens=count_tokens(packed_md))

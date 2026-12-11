@@ -25,6 +25,40 @@ PHONETIC_ALPHABET = [
 ]
 
 
+# Combine default patterns into a single-pass regex so each file is scanned once instead of five times.
+_COMBINED_DEFAULT_RE = re.compile(
+    "|".join(
+        [
+            rf"(?P<ip_address>{DEFAULT_PATTERNS['ip_address']})",
+            rf"(?P<email>{DEFAULT_PATTERNS['email']})",
+            rf"(?P<private_key>{DEFAULT_PATTERNS['private_key']})",
+            rf"(?P<aws_access_key>{DEFAULT_PATTERNS['aws_access_key']})",
+            r"(?P<generic_api_key>\b(?:key|api|secret|token|password|passwd|auth)_?(?:key|api|secret|token|password|passwd|auth)?\s*[:=]\s*['\"](?P<generic_secret>[a-zA-Z0-9_\-]{16,})['\"])",
+        ]
+    ),
+    re.IGNORECASE,
+)
+_AWS_KEY_RE = re.compile(DEFAULT_PATTERNS["aws_access_key"], re.IGNORECASE)
+
+
+def _replace_default_secret(match: re.Match[str]) -> str:
+    """
+    Dispatch replacement formatting for the single-pass default secret regex.
+
+    :param match: Regex match from _COMBINED_DEFAULT_RE.
+    :return: Masked replacement string preserving surrounding key syntax when applicable.
+    """
+    group = match.lastgroup
+    if group == "generic_api_key" or group == "generic_secret":
+        secret_value = match.group("generic_secret")
+        if _AWS_KEY_RE.fullmatch(secret_value):
+            return match.group(0).replace(secret_value, "<AWS_ACCESS_KEY>")
+        return match.group(0).replace(secret_value, "<GENERIC_API_KEY>")
+    if group == "private_key":
+        return "-----BEGIN PRIVATE KEY-----\n<PRIVATE_KEY>\n-----END PRIVATE KEY-----"
+    return f"<{group.upper()}>"
+
+
 def mask_secrets(content: str, custom_patterns: dict[str, str] | None = None) -> str:
     """Mask built-in and custom secret patterns while ignoring malformed user regexes.
 
@@ -32,8 +66,11 @@ def mask_secrets(content: str, custom_patterns: dict[str, str] | None = None) ->
     :param custom_patterns: Dictionary mapping custom labels to regex strings.
     :return: Sanitized content with sensitive information masked.
     """
+    if not custom_patterns:
+        return _COMBINED_DEFAULT_RE.sub(_replace_default_secret, content)
+
     patterns = dict(_COMPILED_DEFAULT_PATTERNS)
-    for label, pattern_str in (custom_patterns or {}).items():
+    for label, pattern_str in custom_patterns.items():
         try:
             flags = re.IGNORECASE | (re.MULTILINE | re.DOTALL if "private_key" in label else 0)
             patterns[label] = re.compile(pattern_str, flags)
