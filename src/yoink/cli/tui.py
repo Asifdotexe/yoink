@@ -1,178 +1,106 @@
-import os
-import re
-import sys
 import json
+import os
+import subprocess
+import sys
 from pathlib import Path
+
 from yoink.core.shield import generate_pseudonym
 
-# ── Windows UTF-8 Bootstrap ──────────────────────────────────────────────────
-# Windows terminals often default to cp1252 which cannot render box-drawing
-# or emoji characters.  Force UTF-8 on stdout/stderr before any output.
+# Windows terminals often default to cp1252, which cannot render box-drawing or emoji characters.
 if os.name == "nt":
-    os.system("")                          # enable VT100 escape sequences
-    if hasattr(sys.stdout, "reconfigure"):
-        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-    if hasattr(sys.stderr, "reconfigure"):
-        sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+    subprocess.run(["cmd", "/c", ""], check=False)
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
 
+RESET, BOLD, DIM = "\033[0m", "\033[1m", "\033[2m"
+CYAN, GREEN, YELLOW, RED = "\033[36m", "\033[32m", "\033[33m", "\033[31m"
+HIDE_CURSOR, SHOW_CURSOR, CLEAR_LINE, MOVE_UP = "\033[?25l", "\033[?25h", "\033[2K", "\033[{}A"
 
-def _supports_unicode() -> bool:
-    """Return True when the terminal can render box-drawing and emoji."""
-    try:
-        "╭".encode(sys.stdout.encoding or "ascii")
-        return True
-    except (UnicodeEncodeError, LookupError):
-        return False
-
-
-_UNICODE = _supports_unicode()
-
-# ── ANSI Styling ──────────────────────────────────────────────────────────────
-RESET      = "\033[0m"
-BOLD       = "\033[1m"
-DIM        = "\033[2m"
-UNDERLINE  = "\033[4m"
-CYAN       = "\033[36m"
-GREEN      = "\033[32m"
-YELLOW     = "\033[33m"
-RED        = "\033[31m"
-MAGENTA    = "\033[35m"
-WHITE      = "\033[97m"
-BLUE       = "\033[34m"
-INVERSE    = "\033[7m"
-
-# ANSI cursor control sequences.
-HIDE_CURSOR = "\033[?25l"
-SHOW_CURSOR = "\033[?25h"
-CLEAR_LINE  = "\033[2K"
-MOVE_UP     = "\033[{}A"
-
-# ── Box-Drawing Constants (with ASCII fallbacks) ─────────────────────────────
-BOX_TL = "╭" if _UNICODE else "+"
-BOX_TR = "╮" if _UNICODE else "+"
-BOX_BL = "╰" if _UNICODE else "+"
-BOX_BR = "╯" if _UNICODE else "+"
-BOX_H  = "─" if _UNICODE else "-"
-BOX_V  = "│" if _UNICODE else "|"
-
-# Unicode icons — degrade to plain-text labels on limited terminals.
-ICON_SHIELD   = "🛡️ " if _UNICODE else "[*]"
-ICON_WORD     = "📝" if _UNICODE else "[W]"
-ICON_DOMAIN   = "🌐" if _UNICODE else "[D]"
-ICON_TOGGLE   = "⚙️ " if _UNICODE else "[~]"
-ICON_EXIT     = "👋" if _UNICODE else "[x]"
-ICON_ADD      = "➕" if _UNICODE else "[+]"
-ICON_REMOVE   = "🗑️ " if _UNICODE else "[-]"
-ICON_CHECK    = "✔" if _UNICODE else "v"
-ICON_CROSS    = "✖" if _UNICODE else "x"
-ICON_ARROW    = "→" if _UNICODE else "->"
-ICON_DOT      = "●" if _UNICODE else "*"
-ICON_SPARKLE  = "✦" if _UNICODE else ">"
-ICON_POINTER  = "❯" if _UNICODE else ">"
-
-# Layout width for the main box frame.
-BOX_WIDTH = 56
-
-
-# ── Raw Keypress Reading ─────────────────────────────────────────────────────
 
 def _is_real_tty() -> bool:
-    """Return True when stdin is an interactive terminal (not mocked or piped)."""
     try:
         return hasattr(sys.stdin, "fileno") and os.isatty(sys.stdin.fileno())
-    except Exception:
+    except (OSError, ValueError, AttributeError):
         return False
 
 
 def _read_key() -> str:
-    """
-    Read a single keypress from the terminal without echoing.
-
-    Returns simple strings for special keys:
-    'up', 'down', 'enter', 'q', or the literal character pressed.
-    Uses msvcrt on Windows and tty/termios on Unix.
-    """
+    """Read a single keypress without echo, returning 'up', 'down', 'enter', 'q', or literal char."""
     if os.name == "nt":
         import msvcrt
-        ch = msvcrt.getwch()
-        if ch in ("\r", "\n"):
+
+        key = msvcrt.getwch()
+        if key in ("\r", "\n"):
             return "enter"
-        if ch == "\x1b":
+        if key == "\x1b":
             return "q"
-        if ch in ("\x00", "\xe0"):
-            # Arrow keys produce a two-byte sequence on Windows.
-            ch2 = msvcrt.getwch()
-            if ch2 == "H":
-                return "up"
-            if ch2 == "P":
-                return "down"
-            return ""
-        return ch
-    else:
-        import tty
-        import termios
-        fd = sys.stdin.fileno()
-        old = termios.tcgetattr(fd)
-        try:
-            tty.setraw(fd)
-            ch = sys.stdin.read(1)
-            if ch == "\r" or ch == "\n":
-                return "enter"
-            if ch == "\x1b":
-                ch2 = sys.stdin.read(1)
-                if ch2 == "[":
-                    ch3 = sys.stdin.read(1)
-                    if ch3 == "A":
-                        return "up"
-                    if ch3 == "B":
-                        return "down"
-                return "q"
-            return ch
-        finally:
-            termios.tcsetattr(fd, termios.TCSADRAIN, old)
+        if key in ("\x00", "\xe0"):
+            # Windows arrow keys emit a two-character scan code sequence.
+            return {"H": "up", "P": "down"}.get(msvcrt.getwch(), "")
+        return key
+
+    import termios
+    import tty
+
+    fd = sys.stdin.fileno()
+    old_settings = termios.tcgetattr(fd)
+    try:
+        tty.setraw(fd)
+        key = sys.stdin.read(1)
+        if key in ("\r", "\n"):
+            return "enter"
+        if key == "\x1b":
+            if sys.stdin.read(1) == "[":
+                return {"A": "up", "B": "down"}.get(sys.stdin.read(1), "q")
+            return "q"
+        return key
+    finally:
+        termios.tcsetattr(fd, termios.TCSADRAIN, old_settings)
 
 
-# ── Arrow-Key Select Menu ────────────────────────────────────────────────────
-
-def _arrow_select(options: list[tuple[str, str]], title: str = "Actions") -> int:
+def _select_menu(items: list[str], title: str, allow_cancel: bool = False) -> int:
     """
-    Render an interactive arrow-key menu and return the selected index.
-
-    Each option is a tuple of (icon, label). The user navigates with
-    arrow keys and confirms with Enter. Falls back to numbered input()
-    when stdin is not a real TTY (e.g. in tests or piped input).
+    Render an arrow-key menu in a real TTY or fall back to numbered input() in tests/pipes.
 
     :param options: List of (icon, label) tuples.
     :param title: Header text above the menu.
     :return: Index of the selected option.
     """
     if not _is_real_tty():
-        # Fallback: numbered input for non-interactive contexts (tests).
-        return _numbered_select(options, title)
+        start_index = 1 if allow_cancel else 0
+        print(f"  {BOLD}{title}{RESET}\n")
+        for idx, label in enumerate(items, start_index):
+            print(f"    {BOLD}{CYAN}{idx}{RESET} {DIM}|{RESET} {label}")
+        prompt = "  Select # to remove (Enter to cancel): " if allow_cancel else "  Select option: "
+        try:
+            raw_choice = input(f"\n{DIM}{prompt}{RESET}").strip()
+        except (KeyboardInterrupt, EOFError):
+            return -1 if allow_cancel else len(items) - 1
+        if allow_cancel and not raw_choice:
+            return -1
+        try:
+            parsed = int(raw_choice) - start_index
+            return parsed if 0 <= parsed < len(items) else -1
+        except ValueError:
+            return -1
 
+    display_items = items + (["Cancel"] if allow_cancel else [])
     cursor = 0
-    total = len(options)
+    total = len(display_items)
 
-    def _render():
-        """Draw the menu options with the cursor highlight."""
-        lines = []
-        lines.append(f"  {BOLD}{WHITE}{title}{RESET}")
-        lines.append("")
-        for i, (icon, label) in enumerate(options):
-            if i == cursor:
-                lines.append(f"  {CYAN}{BOLD} {ICON_POINTER} {icon}  {label}{RESET}")
-            else:
-                lines.append(f"    {DIM}{icon}  {label}{RESET}")
-        lines.append("")
-        lines.append(f"  {DIM}↑↓ navigate  ⏎ select  q quit{RESET}")
-        return lines
+    def _render() -> list[str]:
+        rows = [
+            f"  {CYAN}{BOLD}> {label}{RESET}" if idx == cursor else f"    {DIM}{label}{RESET}"
+            for idx, label in enumerate(display_items)
+        ]
+        return [f"  {BOLD}{title}{RESET}", "", *rows, "", f"  {DIM}up/down navigate  enter select  q quit{RESET}"]
 
-    # Initial render
-    sys.stdout.write(HIDE_CURSOR)
-    sys.stdout.flush()
-    rendered = _render()
-    for line in rendered:
-        sys.stdout.write(line + "\n")
+    def _clear_menu(line_count: int) -> None:
+        sys.stdout.write(MOVE_UP.format(line_count) + (CLEAR_LINE + "\n") * line_count + MOVE_UP.format(line_count) + SHOW_CURSOR)
+        sys.stdout.flush()
+
+    sys.stdout.write(HIDE_CURSOR + "\n".join(rendered := _render()) + "\n")
     sys.stdout.flush()
 
     try:
@@ -182,605 +110,171 @@ def _arrow_select(options: list[tuple[str, str]], title: str = "Actions") -> int
                 cursor = (cursor - 1) % total
             elif key == "down":
                 cursor = (cursor + 1) % total
-            elif key == "enter":
-                # Erase the menu, then show final selection
-                sys.stdout.write(MOVE_UP.format(len(rendered)))
-                for _ in rendered:
-                    sys.stdout.write(CLEAR_LINE + "\n")
-                sys.stdout.write(MOVE_UP.format(len(rendered)))
-                icon, label = options[cursor]
-                sys.stdout.write(f"  {GREEN}{ICON_CHECK}{RESET} {icon}  {BOLD}{label}{RESET}\n")
-                sys.stdout.write(SHOW_CURSOR)
-                sys.stdout.flush()
+            elif key in ("enter", "q"):
+                _clear_menu(len(rendered))
+                if key == "q" or (allow_cancel and cursor == len(items)):
+                    return -1 if allow_cancel else len(items) - 1
                 return cursor
-            elif key == "q":
-                sys.stdout.write(SHOW_CURSOR)
-                sys.stdout.flush()
-                return len(options) - 1  # last option = Exit
             else:
                 continue
-
-            # Re-render in place
             sys.stdout.write(MOVE_UP.format(len(rendered)))
             rendered = _render()
-            for line in rendered:
-                sys.stdout.write(CLEAR_LINE + "\r" + line + "\n")
+            sys.stdout.write("".join(f"{CLEAR_LINE}\r{line}\n" for line in rendered))
             sys.stdout.flush()
     except (KeyboardInterrupt, EOFError):
         sys.stdout.write(SHOW_CURSOR)
         sys.stdout.flush()
-        return len(options) - 1
+        return -1 if allow_cancel else len(items) - 1
 
 
-def _numbered_select(options: list[tuple[str, str]], title: str) -> int:
-    """
-    Fallback menu using numbered text input (for tests and piped stdin).
+def _format_replacement(value: str, is_domain: bool, pseudonym_masking: bool) -> str:
+    if not pseudonym_masking:
+        return "[REDACTED_DOMAIN]" if is_domain else "[REDACTED]"
+    pseudonym = generate_pseudonym(value)
+    return f"{pseudonym.lower()}.local" if is_domain else pseudonym
 
-    :param options: List of (icon, label) tuples.
-    :param title: Header text above the menu.
-    :return: Index of the selected option.
-    """
-    print(f"  {BOLD}{WHITE}{title}{RESET}")
-    print()
-    for i, (icon, label) in enumerate(options):
-        print(f"    {BOLD}{CYAN}{i}{RESET} {DIM}│{RESET} {icon}  {label}")
-    print()
+
+def _load_json_dict(config_path: Path) -> dict:
+    if not config_path.exists():
+        return {}
     try:
-        choice = input(f"  {BOLD}{CYAN}{ICON_SPARKLE} Select option:{RESET} ").strip()
-    except (KeyboardInterrupt, EOFError):
-        return len(options) - 1
-    try:
-        idx = int(choice)
-        if 0 <= idx < len(options):
-            return idx
-    except ValueError:
-        pass
-    return -1  # invalid
+        return json.loads(config_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        print(f"  {YELLOW}Warning: Could not load {config_path}: {exc}{RESET}")
+        return {}
 
-
-def _arrow_select_items(
-    items: list[tuple[str, str, str]], title: str = "Select"
-) -> int:
-    """
-    Arrow-key select for removal lists. Falls back to numbered input.
-
-    Each item is (tag_color, tag_label, name). Returns selected index
-    or -1 for cancel.
-
-    :param items: List of (tag_color, tag_label, name) tuples.
-    :param title: Header text.
-    :return: Selected index, or -1 if cancelled.
-    """
-    if not _is_real_tty():
-        # Fallback for tests
-        for idx, (color, tag, name) in enumerate(items, 1):
-            pill = f"{color}[{tag}]{RESET}"
-            print(f"    {BOLD}{CYAN}{idx}{RESET} {DIM}│{RESET} {pill} {name}")
-        print()
-        try:
-            choice = input(f"  {DIM}Select # to remove (Enter to cancel):{RESET} ").strip()
-            if not choice:
-                return -1
-            idx = int(choice) - 1
-            if 0 <= idx < len(items):
-                return idx
-        except (ValueError, KeyboardInterrupt, EOFError):
-            pass
-        return -1
-
-    cancel_label = f"{DIM}Cancel{RESET}"
-    cursor = 0
-    total = len(items) + 1  # +1 for cancel
-
-    def _render():
-        lines = []
-        lines.append(f"  {BOLD}{WHITE}{title}{RESET}")
-        lines.append("")
-        for i, (color, tag, name) in enumerate(items):
-            pill = f"{color}[{tag}]{RESET}"
-            if i == cursor:
-                lines.append(f"  {CYAN}{BOLD} {ICON_POINTER}{RESET} {pill} {name}")
-            else:
-                lines.append(f"    {pill} {name}")
-        # Cancel option
-        ci = len(items)
-        if cursor == ci:
-            lines.append(f"  {CYAN}{BOLD} {ICON_POINTER}{RESET}  {DIM}Cancel{RESET}")
-        else:
-            lines.append(f"     {DIM}Cancel{RESET}")
-        lines.append("")
-        lines.append(f"  {DIM}↑↓ navigate  ⏎ select  q cancel{RESET}")
-        return lines
-
-    sys.stdout.write(HIDE_CURSOR)
-    sys.stdout.flush()
-    rendered = _render()
-    for line in rendered:
-        sys.stdout.write(line + "\n")
-    sys.stdout.flush()
-
-    try:
-        while True:
-            key = _read_key()
-            if key == "up":
-                cursor = (cursor - 1) % total
-            elif key == "down":
-                cursor = (cursor + 1) % total
-            elif key == "enter":
-                sys.stdout.write(MOVE_UP.format(len(rendered)))
-                for _ in rendered:
-                    sys.stdout.write(CLEAR_LINE + "\n")
-                sys.stdout.write(MOVE_UP.format(len(rendered)))
-                sys.stdout.write(SHOW_CURSOR)
-                sys.stdout.flush()
-                if cursor == len(items):
-                    return -1  # Cancel
-                return cursor
-            elif key == "q":
-                sys.stdout.write(MOVE_UP.format(len(rendered)))
-                for _ in rendered:
-                    sys.stdout.write(CLEAR_LINE + "\n")
-                sys.stdout.write(MOVE_UP.format(len(rendered)))
-                sys.stdout.write(SHOW_CURSOR)
-                sys.stdout.flush()
-                return -1
-            else:
-                continue
-
-            sys.stdout.write(MOVE_UP.format(len(rendered)))
-            rendered = _render()
-            for line in rendered:
-                sys.stdout.write(CLEAR_LINE + "\r" + line + "\n")
-            sys.stdout.flush()
-    except (KeyboardInterrupt, EOFError):
-        sys.stdout.write(SHOW_CURSOR)
-        sys.stdout.flush()
-        return -1
-
-
-# ── Helper Utilities ──────────────────────────────────────────────────────────
-
-def _box_top() -> str:
-    """Render the top edge of a box."""
-    return f"{CYAN}{BOX_TL}{BOX_H * BOX_WIDTH}{BOX_TR}{RESET}"
-
-
-def _box_bottom() -> str:
-    """Render the bottom edge of a box."""
-    return f"{CYAN}{BOX_BL}{BOX_H * BOX_WIDTH}{BOX_BR}{RESET}"
-
-
-def _box_row(text: str, align: str = "left") -> str:
-    """
-    Render a single row of content inside a box frame.
-
-    ANSI codes are stripped for width calculation so columns align correctly
-    even when the text contains escape sequences.
-
-    :param text: The visible content of this row.
-    :param align: 'left' or 'center'.
-    """
-    visible = re.sub(r"\033\[[0-9;]*m", "", text)
-    padding = max(0, BOX_WIDTH - 2 - len(visible))
-    if align == "center":
-        left = padding // 2
-        right = padding - left
-        return f"{CYAN}{BOX_V}{RESET} {' ' * left}{text}{' ' * right} {CYAN}{BOX_V}{RESET}"
-    return f"{CYAN}{BOX_V}{RESET} {text}{' ' * padding} {CYAN}{BOX_V}{RESET}"
-
-
-def _pill(text: str, color: str) -> str:
-    """Wrap text in a colored bracket-pill for inline status badges."""
-    return f"{color}[{text}]{RESET}"
-
-
-# ── Core Display Functions ────────────────────────────────────────────────────
-
-def print_header():
-    """
-    Print a styled box-art header banner for the interactive TUI.
-
-    Uses box-drawing characters and centered text for a polished terminal feel.
-    """
-    print()
-    print(_box_top())
-    print(_box_row("", "center"))
-    print(_box_row(f"{BOLD}{WHITE}{ICON_SHIELD}  YOINK CENSOR WIZARD{RESET}", "center"))
-    print(_box_row(f"{DIM}Active Masking & Shielding Configuration{RESET}", "center"))
-    print(_box_row("", "center"))
-    print(_box_bottom())
-    print()
-
-
-def print_status(config):
-    """
-    Display current active censorship configuration in a formatted panel.
-
-    :param config: The configuration dictionary.
-    """
-    words = config.get("censor_words", [])
-    domains = config.get("censor_domains", [])
-    pseudo = config.get("pseudonym_masking", True)
-
-    # Status badge
-    if pseudo:
-        badge = _pill(f"{ICON_CHECK} Pseudonym", GREEN)
-    else:
-        badge = _pill(f"{ICON_CROSS} Redacted", YELLOW)
-
-    print(f"  {BOLD}{WHITE}Status{RESET}  {badge}")
-    print()
-
-    # Words
-    if words:
-        print(f"  {ICON_WORD}  {BOLD}Censored Words{RESET} {DIM}({len(words)}){RESET}")
-        for w in words:
-            replacement = generate_pseudonym(w) if pseudo else "[REDACTED]"
-            print(f"     {DIM}{ICON_DOT}{RESET} {w} {DIM}{ICON_ARROW}{RESET} {GREEN}{replacement}{RESET}")
-    else:
-        print(f"  {ICON_WORD}  {BOLD}Censored Words{RESET}  {DIM}(none){RESET}")
-
-    print()
-
-    # Domains
-    if domains:
-        print(f"  {ICON_DOMAIN}  {BOLD}Censored Domains{RESET} {DIM}({len(domains)}){RESET}")
-        for d in domains:
-            if pseudo:
-                replacement = generate_pseudonym(d).lower() + ".local"
-            else:
-                replacement = "[REDACTED_DOMAIN]"
-            print(f"     {DIM}{ICON_DOT}{RESET} {d} {DIM}{ICON_ARROW}{RESET} {GREEN}{replacement}{RESET}")
-    else:
-        print(f"  {ICON_DOMAIN}  {BOLD}Censored Domains{RESET}  {DIM}(none){RESET}")
-
-    print()
-    print(f"  {DIM}{'─' * 48}{RESET}")
-    print()
-
-
-def _success(msg: str):
-    """Print a green success message."""
-    print(f"\n  {GREEN}{ICON_CHECK} {msg}{RESET}\n")
-
-
-def _warn(msg: str):
-    """Print a yellow warning message."""
-    print(f"\n  {YELLOW}⚠  {msg}{RESET}\n")
-
-
-def _error(msg: str):
-    """Print a red error message."""
-    print(f"\n  {RED}{ICON_CROSS} {msg}{RESET}\n")
-
-
-def _section(title: str):
-    """Print a section divider with a title."""
-    print(f"\n  {BOLD}{CYAN}── {title} {'─' * max(1, 40 - len(title))}{RESET}\n")
-
-
-# ── Config Persistence ────────────────────────────────────────────────────────
 
 def save_config(config_path: Path, config: dict) -> bool:
-    """
-    Auto-save the active censorship configuration.
-
-    Merges censor fields into any existing config file to preserve
-    unrelated settings (e.g. exclude_patterns, output_file).
-
-    :param config_path: Configuration file path.
-    :param config: The configuration dict.
-    :return: True if the save succeeded, False otherwise.
-    """
+    """Merge censor fields into existing config_path so unrelated settings are preserved."""
     try:
-        orig_config = {}
-        if config_path.exists():
-            with open(config_path, "r", encoding="utf-8") as f:
-                orig_config = json.load(f)
-        orig_config["censor_words"] = config["censor_words"]
-        orig_config["censor_domains"] = config["censor_domains"]
-        orig_config["pseudonym_masking"] = config["pseudonym_masking"]
-        with open(config_path, "w", encoding="utf-8") as f:
-            json.dump(orig_config, f, indent=2)
+        merged = _load_json_dict(config_path)
+        for key in ("censor_words", "censor_domains", "pseudonym_masking"):
+            merged[key] = config[key]
+        config_path.write_text(json.dumps(merged, indent=2), encoding="utf-8")
         return True
-    except Exception as e:
-        _error(f"Auto-save failed: {e}")
+    except (OSError, KeyError, TypeError) as exc:
+        print(f"\n  {RED}Auto-save failed: {exc}{RESET}\n")
         return False
 
 
-# ── Main Menu Options ─────────────────────────────────────────────────────────
-
-MAIN_MENU = [
-    (ICON_ADD,    "Add words to censor"),
-    (ICON_ADD,    "Add domains to censor"),
-    (ICON_REMOVE, "Remove a word or domain"),
-    (ICON_TOGGLE, "Toggle pseudonym masking"),
-    (ICON_EXIT,   "Save & exit"),
-]
+def print_header() -> None:
+    """Print the censor wizard banner."""
+    print(f"\n  {BOLD}{CYAN}YOINK CENSOR WIZARD{RESET} {DIM}- Active Masking & Shielding Configuration{RESET}\n")
 
 
-# ── Interactive TUI Loop ──────────────────────────────────────────────────────
-
-def run_censor_tui(config_path: Path, target_path: Path):
-    """
-    Run the interactive TUI loop with arrow-key navigation.
-
-    In a real terminal, the user navigates with arrow keys and selects
-    with Enter. In tests or piped input, falls back to numbered input.
-
-    :param config_path: Path to the target .yoinkconfig.json configuration file.
-    :param target_path: Path to the directory or file being packed.
-    """
-    # Load configuration
-    config = {}
-    if config_path.exists():
-        try:
-            with open(config_path, "r", encoding="utf-8") as f:
-                config = json.load(f)
-        except Exception as e:
-            _warn(f"Could not load {config_path}: {e}. Using defaults.")
-
-    # Ensure lists exist in config
-    if "censor_words" not in config:
-        config["censor_words"] = []
-    if "censor_domains" not in config:
-        config["censor_domains"] = []
-    if "pseudonym_masking" not in config:
-        config["pseudonym_masking"] = True
-
-    while True:
-        print_header()
-        print_status(config)
-
-        selected = _arrow_select(MAIN_MENU)
-
-        if selected == 0:  # Add words
-            _section("Add Words")
-            print("  Enter project names, company names, or IP to censor.")
-            word_input = input(f"  {DIM}Words (comma-separated):{RESET} ").strip()
-            if word_input:
-                new_words = [w.strip() for w in word_input.split(",") if w.strip()]
-                added_count = 0
-                for w in new_words:
-                    if w not in config["censor_words"]:
-                        config["censor_words"].append(w)
-                        added_count += 1
-                        if config["pseudonym_masking"]:
-                            pseudo = generate_pseudonym(w)
-                            print(f"     {GREEN}{ICON_CHECK}{RESET} {w} {DIM}{ICON_ARROW}{RESET} {GREEN}{pseudo}{RESET}")
-                        else:
-                            print(f"     {GREEN}{ICON_CHECK}{RESET} {w} {DIM}{ICON_ARROW}{RESET} {YELLOW}[REDACTED]{RESET}")
-                if added_count > 0:
-                    if save_config(config_path, config):
-                        _success(f"Added {added_count} word(s) — auto-saved.")
-                else:
-                    _warn("All words already exist in the list.")
-            else:
-                _warn("No input provided.")
-
-        elif selected == 1:  # Add domains
-            _section("Add Domains")
-            print("  Enter internal domain roots (e.g. internal.net, intranet.corp).")
-            domain_input = input(f"  {DIM}Domains (comma-separated):{RESET} ").strip()
-            if domain_input:
-                new_domains = [d.strip() for d in domain_input.split(",") if d.strip()]
-                added_count = 0
-                for d in new_domains:
-                    if d not in config["censor_domains"]:
-                        config["censor_domains"].append(d)
-                        added_count += 1
-                        if config["pseudonym_masking"]:
-                            pseudo = generate_pseudonym(d).lower()
-                            print(f"     {GREEN}{ICON_CHECK}{RESET} {d} {DIM}{ICON_ARROW}{RESET} {GREEN}*.{pseudo}.local{RESET}")
-                        else:
-                            print(f"     {GREEN}{ICON_CHECK}{RESET} {d} {DIM}{ICON_ARROW}{RESET} {YELLOW}[REDACTED_DOMAIN]{RESET}")
-                if added_count > 0:
-                    if save_config(config_path, config):
-                        _success(f"Added {added_count} domain(s) — auto-saved.")
-                else:
-                    _warn("All domains already exist in the list.")
-            else:
-                _warn("No input provided.")
-
-        elif selected == 2:  # Remove
-            _section("Remove Entry")
-            items = []
-            for w in config["censor_words"]:
-                items.append((MAGENTA, "WORD", w))
-            for d in config["censor_domains"]:
-                items.append((BLUE, "DOMAIN", d))
-
-            if not items:
-                _warn("No active words or domains to remove.")
-                continue
-
-            remove_idx = _arrow_select_items(items, "Select entry to remove")
-            if remove_idx < 0:
-                continue
-            color, tag, name = items[remove_idx]
-            if tag == "WORD":
-                config["censor_words"].remove(name)
-            else:
-                config["censor_domains"].remove(name)
-            if save_config(config_path, config):
-                _success(f"Removed {tag.lower()} '{name}' — auto-saved.")
-
-        elif selected == 3:  # Toggle
-            config["pseudonym_masking"] = not config["pseudonym_masking"]
-            if save_config(config_path, config):
-                if config["pseudonym_masking"]:
-                    _success("Pseudonym masking ENABLED — names get deterministic aliases.")
-                else:
-                    _warn("Pseudonym masking DISABLED — names will be [REDACTED].")
-
-        elif selected == 4:  # Exit
-            print(f"\n  {DIM}{ICON_EXIT} Goodbye!{RESET}\n")
-            sys.exit(0)
-
-        else:
-            _error("Invalid option.")
-
-
-# ── Init Wizard ───────────────────────────────────────────────────────────────
-
-def run_censor_init(config_path: Path):
-    """
-    Interactively initialize censorship settings.
-
-    Guides the developer through setting up initial list-based words
-    and domains to censor and saves the configuration to the JSON file.
-
-    :param config_path: Configuration file path.
-    """
-    print_header()
-
-    print(f"  {DIM}This wizard will guide you through setting up your{RESET}")
-    print(f"  {DIM}active masking rules and saving them to .yoinkconfig.json.{RESET}")
-    print(f"  {DIM}Press Ctrl+C at any time to quit.{RESET}")
-    print()
-
-    censor_words = []
-    censor_domains = []
-    pseudonym_masking = True
-
-    try:
-        # 1. Prompt for words
-        _section("Step 1 — Censor Words")
-        print("  Proprietary names, internal projects, company names.")
-        print(f"  {DIM}Enter one per line. Empty line to continue.{RESET}")
-        print()
-        idx = 1
-        while True:
-            word = input(f"  {DIM}Word {idx}:{RESET} ").strip()
-            if not word:
-                break
-            if word not in censor_words:
-                censor_words.append(word)
-                idx += 1
-
-        # 2. Prompt for domains
-        _section("Step 2 — Censor Domains")
-        print("  Internal domain roots (e.g. internal.net, intranet.corp).")
-        print(f"  {DIM}Enter one per line. Empty line to continue.{RESET}")
-        print()
-        idx = 1
-        while True:
-            domain = input(f"  {DIM}Domain {idx}:{RESET} ").strip()
-            if not domain:
-                break
-            if domain not in censor_domains:
-                censor_domains.append(domain)
-                idx += 1
-
-        # 3. Prompt for pseudonym masking
-        _section("Step 3 — Pseudonym Masking")
-        print("  When enabled, censored terms get deterministic aliases")
-        print("  instead of generic [REDACTED] tags.")
-        print()
-        pseudo_input = input(f"  {DIM}Enable Pseudonym Masking? (Y/n):{RESET} ").strip().lower()
-        if pseudo_input in ("n", "no", "false"):
-            pseudonym_masking = False
-
-        # Load existing config to merge/preserve other fields
-        config = {}
-        if config_path.exists():
-            try:
-                with open(config_path, "r", encoding="utf-8") as f:
-                    config = json.load(f)
-            except Exception as e:
-                _warn(f"Could not load {config_path}: {e}. Starting fresh.")
-
-        config["censor_words"] = censor_words
-        config["censor_domains"] = censor_domains
-        config["pseudonym_masking"] = pseudonym_masking
-
-        with open(config_path, "w", encoding="utf-8") as f:
-            json.dump(config, f, indent=2)
-
-        # Summary
-        print()
-        print(f"  {DIM}{'─' * 48}{RESET}")
-        print()
-        _success(f"Configuration saved to {config_path}")
-        print(f"  {DIM}Words:   {len(censor_words)}{RESET}")
-        print(f"  {DIM}Domains: {len(censor_domains)}{RESET}")
-        print(f"  {DIM}Mode:    {'Pseudonym' if pseudonym_masking else 'Redacted'}{RESET}")
-        print()
-
-    except (KeyboardInterrupt, EOFError):
-        print(f"\n  {YELLOW}⚠  Initialization aborted.{RESET}\n")
-        sys.exit(1)
-
-
-# ── Show Command ──────────────────────────────────────────────────────────────
-
-def run_censor_show(config_path: Path):
-    """
-    Print the active mappings of censored terms to their pseudonyms.
-
-    Loads the configuration from target JSON, resolves deterministic
-    pseudonyms for configured terms, and prints them in a formatted table.
-
-    :param config_path: Configuration file path.
-    """
-    if not config_path.exists():
-        _error(f"Configuration file not found at {config_path}.")
-        print(f"  {DIM}Run `yoink censor init` first to initialize your settings.{RESET}\n")
-        sys.exit(1)
-
-    try:
-        with open(config_path, "r", encoding="utf-8") as f:
-            config = json.load(f)
-    except Exception as e:
-        _error(f"Error loading configuration: {e}")
-        sys.exit(1)
-
+def print_status(config: dict, heading: str = "Status") -> None:
+    """Display active censor words, domains, and pseudonym mode."""
     words = config.get("censor_words", [])
     domains = config.get("censor_domains", [])
     pseudo = config.get("pseudonym_masking", True)
+    badge = f"{GREEN}[Pseudonym]{RESET}" if pseudo else f"{YELLOW}[Redacted]{RESET}"
+    print(f"  {BOLD}{heading}{RESET}  {badge}\n")
 
-    print_header()
+    for label, entries, is_domain in (("Censored Words", words, False), ("Censored Domains", domains, True)):
+        if not entries:
+            print(f"  {BOLD}{label}{RESET}  {DIM}(none){RESET}\n")
+            continue
+        print(f"  {BOLD}{label}{RESET} {DIM}({len(entries)}){RESET}")
+        for entry in entries:
+            print(f"    * {entry} -> {GREEN}{_format_replacement(entry, is_domain, pseudo)}{RESET}")
+        print()
 
-    # Status badge
-    if pseudo:
-        badge = _pill(f"{ICON_CHECK} Pseudonym", GREEN)
-    else:
-        badge = _pill(f"{ICON_CROSS} Redacted", YELLOW)
 
-    print(f"  {BOLD}{WHITE}Active Masking Rules & Mappings{RESET}  {badge}")
-    print(f"  Pseudonym Masking: {GREEN if pseudo else YELLOW}{'Enabled' if pseudo else 'Disabled (Redacted)'}{RESET}")
-    print()
-
-    if not words and not domains:
-        _warn("No words or domains are currently configured.")
+def _add_entries(config_path: Path, config: dict, key: str, title: str, prompt_hint: str, is_domain: bool) -> None:
+    print(f"\n  {BOLD}{CYAN}-- {title} --{RESET}\n  {prompt_hint}")
+    raw_input = input(f"  {DIM}Comma-separated:{RESET} ").strip()
+    if not raw_input:
+        print(f"\n  {YELLOW}No input provided.{RESET}\n")
         return
 
-    # Words table
-    if words:
-        print(f"  {ICON_WORD}  {BOLD}{UNDERLINE}Proprietary Words{RESET}")
-        print()
-        # Calculate column widths
-        max_w = max(len(w) for w in words)
-        col_w = max(max_w, 12)
-        print(f"    {DIM}{'Original':<{col_w}}   {'Replacement'}{RESET}")
-        print(f"    {DIM}{'─' * col_w}   {'─' * 20}{RESET}")
-        for w in words:
-            replacement = generate_pseudonym(w) if pseudo else "[REDACTED]"
-            print(f"    {w:<{col_w}}   {GREEN}{replacement}{RESET}")
-        print()
+    added_count = 0
+    for item in (part.strip() for part in raw_input.split(",") if part.strip()):
+        if item not in config[key]:
+            config[key].append(item)
+            added_count += 1
+            preview = _format_replacement(item, is_domain, config["pseudonym_masking"])
+            if is_domain and config["pseudonym_masking"]:
+                preview = f"*.{preview}"
+            print(f"    + {item} -> {GREEN}{preview}{RESET}")
 
-    # Domains table
-    if domains:
-        print(f"  {ICON_DOMAIN}  {BOLD}{UNDERLINE}Proprietary Domains{RESET}")
-        print()
-        max_d = max(len(d) for d in domains)
-        col_d = max(max_d, 12)
-        print(f"    {DIM}{'Original':<{col_d}}   {'Replacement'}{RESET}")
-        print(f"    {DIM}{'─' * col_d}   {'─' * 20}{RESET}")
-        for d in domains:
-            if pseudo:
-                replacement = generate_pseudonym(d).lower() + ".local"
-            else:
-                replacement = "[REDACTED_DOMAIN]"
-            print(f"    {d:<{col_d}}   {GREEN}{replacement}{RESET}")
-        print()
+    if added_count and save_config(config_path, config):
+        print(f"\n  {GREEN}Added {added_count} item(s) - auto-saved.{RESET}\n")
+    elif not added_count:
+        print(f"\n  {YELLOW}All entries already exist in the list.{RESET}\n")
+
+
+def run_censor_tui(config_path: Path, target_path: Path) -> None:
+    """Run the interactive censor configuration dashboard."""
+    config = _load_json_dict(config_path)
+    for key, default in (("censor_words", []), ("censor_domains", []), ("pseudonym_masking", True)):
+        config.setdefault(key, default)
+
+    menu_items = ["Add words to censor", "Add domains to censor", "Remove a word or domain", "Toggle pseudonym masking", "Save & exit"]
+    while True:
+        print_header()
+        print_status(config)
+        selected = _select_menu(menu_items, "Actions")
+
+        if selected == 0:
+            _add_entries(config_path, config, "censor_words", "Add Words", "Enter project or company names to censor.", False)
+        elif selected == 1:
+            _add_entries(config_path, config, "censor_domains", "Add Domains", "Enter internal domain roots (e.g. internal.net).", True)
+        elif selected == 2:
+            entries = [("censor_words", "WORD", w) for w in config["censor_words"]] + [("censor_domains", "DOMAIN", d) for d in config["censor_domains"]]
+            if not entries:
+                print(f"\n  {YELLOW}No active words or domains to remove.{RESET}\n")
+                continue
+            remove_idx = _select_menu([f"[{tag}] {name}" for _, tag, name in entries], "Select entry to remove", allow_cancel=True)
+            if remove_idx >= 0:
+                key, tag, name = entries[remove_idx]
+                config[key].remove(name)
+                if save_config(config_path, config):
+                    print(f"\n  {GREEN}Removed {tag.lower()} '{name}' - auto-saved.{RESET}\n")
+        elif selected == 3:
+            config["pseudonym_masking"] = not config["pseudonym_masking"]
+            if save_config(config_path, config):
+                print(f"\n  {GREEN}Pseudonym masking {'ENABLED' if config['pseudonym_masking'] else 'DISABLED'}.{RESET}\n")
+        elif selected == 4:
+            print(f"\n  {DIM}Goodbye!{RESET}\n")
+            sys.exit(0)
+        else:
+            print(f"\n  {RED}Invalid option.{RESET}\n")
+
+
+def _prompt_lines(title: str, description: str, item_label: str) -> list[str]:
+    print(f"\n  {BOLD}{CYAN}-- {title} --{RESET}\n  {description}\n  {DIM}Enter one per line. Empty line to continue.{RESET}\n")
+    collected: list[str] = []
+    while (value := input(f"  {DIM}{item_label} {len(collected) + 1}:{RESET} ").strip()):
+        if value not in collected:
+            collected.append(value)
+    return collected
+
+
+def run_censor_init(config_path: Path) -> None:
+    """Interactively initialize censor rules and merge them into config_path."""
+    print_header()
+    try:
+        censor_words = _prompt_lines("Step 1 - Censor Words", "Proprietary names, internal projects, company names.", "Word")
+        censor_domains = _prompt_lines("Step 2 - Censor Domains", "Internal domain roots (e.g. internal.net).", "Domain")
+        pseudonym_masking = input(f"\n  {DIM}Enable Pseudonym Masking? (Y/n):{RESET} ").strip().lower() not in ("n", "no", "false")
+        config = _load_json_dict(config_path)
+        config.update({"censor_words": censor_words, "censor_domains": censor_domains, "pseudonym_masking": pseudonym_masking})
+        config_path.write_text(json.dumps(config, indent=2), encoding="utf-8")
+        print(f"\n  {GREEN}Configuration saved to {config_path}{RESET} (Words: {len(censor_words)}, Domains: {len(censor_domains)})\n")
+    except (KeyboardInterrupt, EOFError):
+        print(f"\n  {YELLOW}Initialization aborted.{RESET}\n")
+        sys.exit(1)
+
+
+def run_censor_show(config_path: Path) -> None:
+    """Display active censor mappings from config_path."""
+    if not config_path.exists():
+        print(f"\n  {RED}Configuration file not found at {config_path}.{RESET}\n")
+        sys.exit(1)
+    try:
+        config = json.loads(config_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        print(f"\n  {RED}Error loading configuration: {exc}{RESET}\n")
+        sys.exit(1)
+    print_header()
+    print_status(config, heading="Active Masking Rules & Mappings")

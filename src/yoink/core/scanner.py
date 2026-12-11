@@ -6,34 +6,16 @@ import pathspec
 # Default extensions of target files we wish to scan. Excludes binary assets,
 # images, audio, video, pdfs, and other formats that cannot be read as text.
 DEFAULT_TEXT_EXTENSIONS = {
-    ".py",
-    ".js",
-    ".ts",
-    ".jsx",
-    ".tsx",
-    ".go",
-    ".c",
-    ".cpp",
-    ".h",
-    ".hpp",
-    ".java",
-    ".cs",
-    ".html",
-    ".css",
-    ".json",
-    ".md",
-    ".txt",
-    ".yml",
-    ".yaml",
-    ".toml",
-    ".ini",
-    ".sh",
-    ".bat",
-    ".ps1",
-    ".sql",
-    ".rs",
-    ".kt",
+    ".py", ".js", ".ts", ".jsx", ".tsx", ".go", ".c", ".cpp", ".h", ".hpp",
+    ".java", ".cs", ".html", ".css", ".json", ".md", ".txt", ".yml", ".yaml",
+    ".toml", ".ini", ".sh", ".bat", ".ps1", ".sql", ".rs", ".kt",
 }
+
+_DEFAULT_IGNORES = [
+    ".git/", ".venv/", "venv/", "__pycache__/", "node_modules/",
+    ".yoinkconfig.json", "yoink_output.md", "LICENSE", "*.pyc", "*.pyo", "*.pyd",
+]
+_FAST_SKIP_DIRS = frozenset({".git", ".venv", "venv", "__pycache__", "node_modules"})
 
 
 def load_gitignore_spec(root_dir: Path) -> pathspec.PathSpec:
@@ -46,39 +28,32 @@ def load_gitignore_spec(root_dir: Path) -> pathspec.PathSpec:
     :param root_dir: Target directory root.
     :return: A pathspec instance containing active ignore patterns.
     """
+    patterns = list(_DEFAULT_IGNORES)
     gitignore_path = root_dir / ".gitignore"
-    patterns = []
-
-    # Always ignore development infrastructure, build assets, and dependency directories
-    # to protect context token capacity and prevent scanning huge assets.
-    patterns.extend(
-        [
-            ".git/",
-            ".venv/",
-            "venv/",
-            "__pycache__/",
-            "node_modules/",
-            ".yoinkconfig.json",
-            "yoink_output.md",
-            "LICENSE",
-            "*.pyc",
-            "*.pyo",
-            "*.pyd",
-        ]
-    )
-
     if gitignore_path.exists():
         try:
-            with open(gitignore_path, "r", encoding="utf-8") as f:
-                patterns.extend(f.readlines())
-        except Exception:
+            patterns.extend(gitignore_path.read_text(encoding="utf-8").splitlines())
+        except OSError:
             pass
 
     return pathspec.PathSpec.from_lines("gitignore", patterns)
 
 
+def _is_ignored(relative_posix: str, specs: list[pathspec.PathSpec]) -> bool:
+    """
+    Return True if relative_posix matches any active ignore PathSpec.
+
+    :param relative_posix: POSIX path relative to the scanned root directory.
+    :param specs: Active PathSpec matchers (built-in/.gitignore and custom excludes).
+    :return: True when the path should be skipped.
+    """
+    return any(spec.match_file(relative_posix) for spec in specs)
+
+
 def scan_directory(
-    root_dir: Path, config_exclude: list[str] | None = None, include_exts: list[str] | None = None
+    root_dir: Path,
+    config_exclude: list[str] | None = None,
+    include_exts: list[str] | None = None,
 ) -> list[Path]:
     """
     Recursively scan a directory for valid files.
@@ -92,71 +67,58 @@ def scan_directory(
     :return: Sorted list of resolved file Paths.
     """
     root_path = Path(root_dir).resolve()
-    spec = load_gitignore_spec(root_path)
-
-    custom_spec = None
+    specs = [load_gitignore_spec(root_path)]
     if config_exclude:
-        custom_spec = pathspec.PathSpec.from_lines("gitignore", config_exclude)
+        specs.append(pathspec.PathSpec.from_lines("gitignore", config_exclude))
 
-    extensions = set(include_exts) if include_exts else DEFAULT_TEXT_EXTENSIONS
-    matched_files = []
+    allowed_extensions = set(include_exts) if include_exts else DEFAULT_TEXT_EXTENSIONS
+    matched_files: list[Path] = []
+    use_fast_dir_skip = not config_exclude
 
-    for dirpath, dirnames, filenames in os.walk(root_path):
-        path_dirpath = Path(dirpath)
+    def _walk_scandir(current_dir: str, rel_prefix: str) -> None:
+        try:
+            with os.scandir(current_dir) as entries:
+                for entry in entries:
+                    name = entry.name
+                    if entry.is_dir(follow_symlinks=False):
+                        if use_fast_dir_skip and name in _FAST_SKIP_DIRS:
+                            continue
+                        rel_dir = f"{rel_prefix}{name}/"
+                        if not _is_ignored(rel_dir, specs):
+                            _walk_scandir(entry.path, rel_dir)
+                    elif entry.is_file(follow_symlinks=False):
+                        # Filter by extension before running pathspec regexes on non-text files.
+                        if os.path.splitext(name)[1] not in allowed_extensions:
+                            continue
+                        if not _is_ignored(f"{rel_prefix}{name}", specs):
+                            matched_files.append(Path(entry.path))
+        except OSError:
+            pass
 
-        # We filter the sub-directories in-place during the walk loop.
-        # This prevents os.walk from entering ignored directories entirely,
-        # resulting in massive speedups on large repos with node_modules or venv.
-        filtered_dirs = []
-        for d in dirnames:
-            full_d_path = path_dirpath / d
-            rel_path = full_d_path.relative_to(root_path).as_posix() + "/"
-
-            if spec.match_file(rel_path):
-                continue
-            if custom_spec and custom_spec.match_file(rel_path):
-                continue
-            filtered_dirs.append(d)
-        dirnames[:] = filtered_dirs
-
-        for f in filenames:
-            full_f_path = path_dirpath / f
-            rel_path = full_f_path.relative_to(root_path).as_posix()
-
-            if spec.match_file(rel_path):
-                continue
-            if custom_spec and custom_spec.match_file(rel_path):
-                continue
-
-            if full_f_path.suffix not in extensions:
-                continue
-
-            matched_files.append(full_f_path)
-
+    _walk_scandir(str(root_path), "")
     return sorted(matched_files)
 
 
 def get_files_to_process(
-    target_path: Path, config_exclude: list[str] | None = None, include_exts: list[str] | None = None
+    target_path: Path,
+    config_exclude: list[str] | None = None,
+    include_exts: list[str] | None = None,
 ) -> list[Path]:
     """
-    Resolve a user target path into a list of file paths to pack.
-
-    Supports resolving a direct single file or recursively scanning a directory.
+    Resolve a single file or directory into a sorted list of processable files.
 
     :param target_path: Target directory or file path.
     :param config_exclude: Optional list of glob patterns to exclude.
     :param include_exts: Optional list of whitelisted extensions.
     :return: A list of resolved file paths.
     """
-    target = Path(target_path).resolve()
-    extensions = set(include_exts) if include_exts else DEFAULT_TEXT_EXTENSIONS
-
-    if target.is_file():
-        if target.suffix not in extensions:
+    resolved_target = Path(target_path).resolve()
+    allowed_extensions = set(include_exts) if include_exts else DEFAULT_TEXT_EXTENSIONS
+    if resolved_target.is_file():
+        if resolved_target.suffix not in allowed_extensions:
             return []
-        return [target]
-    elif target.is_dir():
-        return scan_directory(target, config_exclude, include_exts)
+        return [resolved_target]
+    elif resolved_target.is_dir():
+        return scan_directory(resolved_target, config_exclude, include_exts)
     else:
         return []

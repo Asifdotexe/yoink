@@ -1,4 +1,9 @@
-from yoink.core.shield import mask_secrets, strip_compliance, generate_pseudonym, censor_content
+from yoink.core.shield import (
+    censor_content,
+    generate_pseudonym,
+    mask_secrets,
+    strip_compliance,
+)
 
 
 def test_ip_masking():
@@ -36,11 +41,11 @@ def test_generate_pseudonym():
     assert p1 == p2
     assert p1 != p3
     assert len(p1) > 0
-    
+
     # Must start with a phonetic alphabet word followed by a number
     letters_part = "".join(c for c in p1 if c.isalpha())
     digits_part = "".join(c for c in p1 if c.isdigit())
-    
+
     from yoink.core.shield import PHONETIC_ALPHABET
     assert letters_part in PHONETIC_ALPHABET
     assert digits_part.isdigit()
@@ -49,7 +54,7 @@ def test_generate_pseudonym():
 
 def test_censor_content_words():
     google_pseudo = generate_pseudonym("Google")
-    
+
     # Standalone
     res1 = censor_content("Welcome to Google.", censor_words=["Google"])
     assert google_pseudo in res1
@@ -71,7 +76,7 @@ def test_censor_content_words():
 
 def test_censor_content_domains():
     domain_pseudo = generate_pseudonym("internal.net").lower()
-    
+
     res1 = censor_content("Connect to staging.db.internal.net", censor_domains=["internal.net"])
     assert f"staging.db.{domain_pseudo}.local" in res1
 
